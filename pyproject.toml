@@ -5,14 +5,34 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gb-drawing-kit"
 version = "3.0.0"
-description = "Automated GB/T mechanical engineering drawing auditor (PDF/DXF linter with bilingual visual overlay) and pure-Python parametric vector PDF/DXF generator"
+description = "Pure-Python GB/T mechanical engineering drawing generator (vector PDF / layered DXF / DWG) and automated PDF/DXF/photo auditor with AI Agent Skill"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [
     { name = "zxc252257911-ui", email = "zxc252257911@gmail.com" },
 ]
 requires-python = ">=3.10"
-keywords = ["gb-t", "engineering-drawing", "cad", "dxf", "gdt", "linter", "mechanical-engineering", "ezdxf"]
+keywords = [
+    "mechanical-engineering",
+    "engineering-drawing",
+    "technical-drawing",
+    "cad-automation",
+    "dxf",
+    "dwg",
+    "dxf-generator",
+    "drawing-checker",
+    "solidworks",
+    "autocad",
+    "gdt",
+    "iso-286",
+    "tolerance",
+    "gb-t",
+    "step",
+    "ezdxf",
+    "agent-skill",
+    "claude-code",
+    "cursor",
+]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Manufacturing",

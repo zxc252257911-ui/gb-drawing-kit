@@ -2,7 +2,7 @@
 
 # GB Drawing Kit (`gb-drawing-kit`)
 
-**Automated GB/T Mechanical Engineering Drawing Auditor (PDF/DXF Linter) + Pure-Python Vector PDF/DXF Generator & AI Agent Skill**
+**Pure-Python GB/T Mechanical Engineering Drawing Generator & Automated PDF/DXF/Photo Auditor + AI Agent Skill**
 
 [English](README_EN.md) · [简体中文](README.md) · [AI Skill Spec](SKILL.md) · [GB/T Ergonomics Guide](references/annotation_ergonomics.md)
 
@@ -13,41 +13,42 @@
 
 </div>
 
-Drop any engineering drawing **PDF or DXF** exported from **SolidWorks, AutoCAD, CAXA, ZWCAD, Creo, or FreeCAD** into `gb-audit` to detect **58 categories of Chinese GB/T standard violations and layout collisions**—complete with non-overlapping bilingual visual overlay PNGs. For **photos, CAD screenshots, and scanned PDFs**, `gb-audit` automatically runs image quality pre-checks, exports 7 zoomed tiles (including a 90°-rotated strip for vertical tolerances), verifies extracted specs deterministically, and draws visual red/orange/blue error boxes directly on the raster drawing via `--issues-json`/`--overlay-out` or optional `--vlm`. Also ships a pure-Python 1:1 parametric vector drawing & layered DXF/DWG engine.
+`gb-drawing-kit` is a mechanical engineering drawing toolkit for Chinese GB/T standards. It provides both a **parametric 1:1 vector PDF / layered DXF / DWG drawing engine** and a **CAD-agnostic automated auditor** (for vector PDF/DXF exports as well as photos, CAD screenshots, and scanned PDFs), packaged with a drop-in **AI Agent Skill** with zero commercial CAD license dependencies.
 
 ---
 
 ## Visual Preview
 
-| Automated Audit Overlay (`--lang en`) | Parametric Vector Output (`ERROR = 0`) |
+| Parametric Vector Output (`ERROR = 0`) | Automated Audit Overlay (`--lang en`) |
 | :---: | :---: |
-| ![English Audit Overlay Example](examples/assets/audit_negative_overlay_en.png) | ![Stepped Shaft Drawing Example](examples/assets/stepped_shaft_demo.png) |
-| Flags outdated GB/T years, `4-Φ10`, mismatched ISO limit deviations, missing `Ra`, `HB` vs `HBW`, and steel/casting note conflicts | Pure-Python single-call export to Type42 vector PDF, 300 DPI PNG, and layered AutoCAD R2010 DXF |
+| ![Stepped Shaft Drawing Example](examples/assets/stepped_shaft_demo.png) | ![English Audit Overlay Example](examples/assets/audit_negative_overlay_en.png) |
+| Pure-Python single-call export to Type42 vector PDF, 300 DPI PNG, and layered AutoCAD R2010 DXF | Flags outdated GB/T years, `4-Φ10`, mismatched ISO limit deviations, missing `Ra`, `HB` vs `HBW`, and steel/casting note conflicts |
 
 > Need Chinese or side-by-side labels? Pass `--lang zh` (see [Chinese overlay](examples/assets/audit_negative_overlay_zh.png)) or `--lang both`.
 
 ---
 
-## Why `gb-drawing-kit`?
+## Features
 
-### 1. CAD-Agnostic GB/T Drawing Linter (`gb-audit`)
-No proprietary CAD seat required—works on any exported **PDF or DXF**:
-- **Current GB/T Standard Checks**: Validates `GB/T 1800.2-2020` ISO tolerance limit deviations, 40+ superseded standard years, legacy `4-Φ10` vs `4×Φ10`, plain-hole vs thread tolerance syntax, `HBW` hardness, and wrought-steel vs casting process conflicts.
-- **Geometry & Layout Collision Checks**: Detects text overlap, text-line collisions, upside-down text, text in the upper-left `30°` forbidden zone, inverted 60° roughness V-symbols, missing `Ra`/`Rz`, hatch angles, border overflows, and missing font glyphs.
-- **GD&T Consistency**: Rejects datums on form tolerances, enforces `Φ` prefixes where cylindrical zones apply, catches undefined datum letters, checks tolerance hierarchy, and flags datum/section letter collisions.
-- **Bilingual CLI & CI Ready**: Supports `--lang zh|en|both`, `--strict` (non-zero exit on `ERROR`), `--json`, and `--annotate-dir`.
-- **Dual-Track Raster & Scanned PDF Support**: Accepts `.png`/`.jpg`/`.webp` screenshots, camera photos, and image-only PDFs—generating 7 zoomed tiles (`--tiles-dir`), deterministic `--check-texts`/`--check-keyway` lookup verification, and optional OpenAI-compatible `--vlm` inspection with zero heavy OCR dependencies.
+### 1. Parametric GB/T Drawing Engine
+- **Single-Call Multi-Format Export**: `GBDrawingSheet.save(...)` exports infinitely scalable **1:1 vector PDF** (with embedded Type42 fonts), **300 DPI PNG**, and strictly layered **AutoCAD R2010 DXF** (`OUTLINE`, `CENTER`, `DIM`, `HATCH`, `TEXT`, `FRAME`). `dxf-to-dwg` discovers local `ODAFileConverter` or AutoCAD `accoreconsole` for headless `.dwg` conversion and falls back cleanly to standard DXF when absent.
+- **Dual Authoring Modes**: Supports overlaying GB/T annotations onto existing CAD/DXF geometry (`dxf-summary` + `draw_dxf_underlay(...)`), or generating drawings purely from parameters via built-in templates (stepped shafts, blind threaded hole sections, keyway sections per `GB/T 1095-2003`, undercut detail views, spur/helical/bevel/worm/sprocket/ratchet gear tables, assembly parts lists, and `GB/T 1800.2-2020` ISO tolerance lookup).
+- **Built-In Self-Audit Loop**: Passing `save(..., audit=True)` automatically runs the GB/T rule suite on the generated sheet and exports a diagnostic report and visual overlay.
+- **Bonus Geometry Kernel**: [scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) uses only `numpy` to compute exact convex-polyhedron B-Rep cutter geometry via `GB/T 12204-1990` orthogonal reference planes and exports **ISO 10303-21 STEP AP214** (`MANIFOLD_SOLID_BREP`) files.
 
-### 2. Drop-in AI Agent Skill + GB/T Annotation Ruleset
-Includes [SKILL.md](SKILL.md) and [references/annotation_ergonomics.md](references/annotation_ergonomics.md) for **Claude Code, Cursor, Codex, and Antigravity**, paired with `dxf-summary` to extract view clusters and anchor coordinates from existing DXF files without flooding LLM context.
+### 2. CAD-Agnostic GB/T Drawing Auditor (`gb-audit`)
+- **Vector PDF / DXF Verification**: Works offline on exports from **SolidWorks, AutoCAD, CAXA, ZWCAD, Creo, or FreeCAD** across **58** rules: `GB/T 1800.2-2020` limit deviation arithmetic, 40+ superseded standard years, `4-Φ10` vs `4×Φ10`, plain-hole vs thread tolerances, `HBW` hardness, wrought-steel vs casting conflicts, GD&T consistency (no datums on form tolerances, `Φ` prefix rules, undefined datum refs, hierarchy, datum/section letter clashes), and layout collisions (text overlap, text-line collision, upside-down text, `30°` forbidden zone, 60° roughness V-symbols, hatch angles, border overflows, and missing font glyphs).
+- **Dual-Track Photo, Screenshot & Scanned PDF Support**: Accepts `.png`/`.jpg`/`.webp` photos, screenshots, and image-only PDFs—running image quality pre-checks, generating 7 zoomed audit tiles (`--tiles-dir`, including a 90°-rotated strip for vertical tolerances), verifying specs deterministically via `--check-texts`/`--check-keyway`, rendering non-overlapping red/orange/blue boxes via `--issues-json`/`--overlay-out`, or running optional OpenAI-compatible `--vlm` inspection.
+- **CI & Bilingual Ready**: Supports `--lang zh|en|both`, `--strict` (non-zero exit on `ERROR`), `--json`, and `--annotate-dir`.
 
-### 3. Pure-Python 1:1 Vector PDF & Layered DXF/DWG Engine
-- **Single-Call Multi-Format Export**: `GBDrawingSheet.save(...)` exports infinitely scalable vector PDF, 300 DPI PNG, and layered AutoCAD R2010 DXF (`OUTLINE`, `CENTER`, `DIM`, `HATCH`, `TEXT`, `FRAME`).
-- **Built-in Templates & Tables**: Stepped shafts, blind threaded holes, keyway sections (`GB/T 1095-2003`), undercut detail views, spur/helical/bevel/worm/sprocket/ratchet gear tables, assembly parts lists, and `GB/T 1800.2-2020` lookup.
-- **Headless DWG Bridge**: `dxf-to-dwg` discovers `ODAFileConverter` or AutoCAD `accoreconsole` via `ODA_CONVERTER_PATH`, `AUTOCAD_CORE_CONSOLE`, `PATH`, and standard install dirs (optional `AUTOCAD_LOCALE`), falling back cleanly to standard DXF when absent.
-
-### 4. Bonus: Pure-NumPy Oblique Cutting Tool STEP AP214 Generator
-[scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) builds exact convex-polyhedron B-Rep cutter geometry via `GB/T 12204-1990` orthogonal reference planes using only `numpy` and writes **ISO 10303-21 STEP AP214** (`MANIFOLD_SOLID_BREP`) files with zero heavy CAD kernel dependencies.
+### 3. AI Agent Skill & GB/T Ergonomics Ruleset
+- **Drop-In Skill Definition**: Includes [SKILL.md](SKILL.md) and [references/annotation_ergonomics.md](references/annotation_ergonomics.md) for **Claude Code, Cursor, Codex, and Antigravity**, injecting GB/T layout and annotation constraints into agent context while pairing with `dxf-summary` to prevent coordinate hallucination.
+- **No-Code Usage in 3 Steps**:
+  1. Clone this repository and install dependencies (`pip install -e .` or `pip install -r requirements.txt`);
+  2. Open this directory in any Skill-enabled AI coding assistant (or reference [SKILL.md](SKILL.md) in chat);
+  3. Drive drawing generation or auditing in plain language, for example:
+     - **Generate**: *"Use `gb-drawing-kit` to draw an A3 stepped shaft engineering drawing (45 steel, Φ25k6 journal and keyway), export PDF/PNG/layered DXF, and self-audit until `ERROR=0`."*
+     - **Audit**: *"Use `gb-audit` to check this engineering drawing (photo or PDF/DXF) against current GB/T standards and output an annotated error overlay image with a fix list."*
 
 ---
 
@@ -67,7 +68,57 @@ Or install runtime dependencies directly:
 pip install -r requirements.txt
 ```
 
-### Run the Linter in 10 Seconds
+### Option 1: Generate GB/T Engineering Drawings (Python API & Demo)
+
+Run the bundled stepped-shaft demo (exports vector PDF, 300 DPI PNG, and layered DXF):
+
+```bash
+python examples/stepped_shaft_demo.py --out-dir examples/assets
+```
+
+Minimal Python API example with automated self-audit:
+
+```python
+from gb_drawing_kit import GBDrawingSheet, lookup_iso_tol
+
+sheet = GBDrawingSheet("A3")
+tb = sheet.draw_border_and_title_block(title="Drive Shaft", material="45", scale_text="1:1")
+
+res = sheet.draw_stepped_shaft(
+    origin=(55.0, 165.0),
+    segments=[
+        {"length": 40.0, "diameter": 25.0, "chamfer_l": 1.5},
+        {"length": 75.0, "diameter": 38.0, "chamfer_l": 1.0},
+        {"length": 40.0, "diameter": 25.0, "chamfer_r": 1.5},
+    ],
+)
+seg0 = res["segments"][0]
+k6_25 = lookup_iso_tol("k6", 25.0)
+sheet.add_vertical_diameter_dim(
+    x=seg0["x0"] - 12.0,
+    y_bot=seg0["yc"] - seg0["r"],
+    y_top=seg0["yc"] + seg0["r"],
+    text="Φ25k6",
+    tol_upper=k6_25["upper_str"],
+    tol_lower=k6_25["lower_str"],
+    tol_parens=True,
+    datum_letter="A",
+    envelope=True,
+)
+sheet.add_general_roughness("6.3", tb_bbox=tb)
+
+report = sheet.save(
+    pdf_path="out/shaft.pdf",
+    png_path="out/shaft.png",
+    dxf_path="out/shaft.dxf",
+    audit=True,
+    audit_png="out/shaft_audit.png",
+    audit_lang="en",
+)
+print(report["audit"]["summary"])
+```
+
+### Option 2: Audit Existing Drawings (PDF / DXF / Photo CLI)
 
 ```bash
 # Audit vector PDF/DXF with English labels and generate visual overlay PNG
@@ -83,10 +134,13 @@ gb-audit --check-texts "2-M6-7H ↓18" "Φ25g6(-0.007/-0.020)" --sections A—A 
 # Strict CI gate + JSON output
 gb-audit path/to/drawing.pdf --lang en --strict --json
 
-# Run bundled positive & negative demos
-python examples/stepped_shaft_demo.py --out-dir examples/assets
+# Run bundled negative audit demo
 python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 ```
+
+### Option 3: Use as an AI Agent Skill
+
+Load the repository into Claude Code, Cursor, Codex, or Antigravity (or reference [SKILL.md](SKILL.md) directly) to invoke all parametric templates, DXF underlay annotation flows, and `gb-audit` pipelines through natural language.
 
 ---
 

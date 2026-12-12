@@ -2,7 +2,7 @@
 
 # GB Drawing Kit (`gb-drawing-kit`)
 
-**国标（GB/T）机械工程图自动审图 Linter + 纯 Python 1:1 矢量出图 / 分层 DXF 引擎 + AI Agent Skill**
+**国标（GB/T）机械工程图参数化出图引擎与自动审图套件 · 支持纯 Python 与 AI Agent Skill**
 
 [简体中文](README.md) · [English](README_EN.md) · [AI Skill 定义](SKILL.md) · [GB/T 规范库](references/annotation_ergonomics.md)
 
@@ -13,43 +13,42 @@
 
 </div>
 
-把 **SolidWorks / AutoCAD / CAXA / 中望 CAD / Creo / FreeCAD** 导出的工程图 **PDF 或 DXF** 丢进去，一行命令自动查出 **58 类现行国标错误与图面碰撞**，输出带防重叠中/英红橙蓝框的整改批注图；遇到**手机拍的纸质图纸、CAD 截图或扫描件 PDF**，也能自动切出高清放大切片（含 90° 旋正的竖排公差带）并联动 AI 视觉 + Python 确定性查表，直接输出**红橙蓝框错误标注图**，实现「拍照即审」。同时自带纯 Python 1:1 国标矢量出图与同构分层 DXF/DWG 引擎，以及开箱即用的 **Agent Skill**。
+`gb-drawing-kit` 是一套面向机械工程的 GB/T 工程图工具套件，同时提供**参数化 1:1 矢量出图与分层 DXF/DWG 生成**和**跨 CAD 平台自动审图（支持矢量 PDF/DXF 及图纸照片/截图/扫描件）**，并内置开箱即用的 **AI Agent Skill**，无需依赖商业 CAD 许可即可完成「出图—标注—核验」工程闭环。
 
 ---
 
-## 视觉效果对比
+## 效果预览
 
-| 负例自动审图（红/橙框中文批注叠加） | 正例参数化出图（`ERROR = 0` 矢量成品） |
+| 参数化国标出图（`ERROR = 0` 矢量成品） | 跨平台自动审图（红/橙框中文批注叠加） |
 | :---: | :---: |
-| ![中文红框审图批注示例](examples/assets/audit_negative_overlay_zh.png) | ![阶梯轴国标工程图示例](examples/assets/stepped_shaft_demo.png) |
-| 一行命令检出过时国标、`4-Φ10`、公差带算错、`Ra` 漏写、硬度符号过时与材料工艺矛盾 | 纯 Python 一次输出矢量 PDF、300DPI PNG 与严格分层的 AutoCAD R2010 DXF |
+| ![阶梯轴国标工程图示例](examples/assets/stepped_shaft_demo.png) | ![中文红框审图批注示例](examples/assets/audit_negative_overlay_zh.png) |
+| 纯 Python 一次输出 1:1 矢量 PDF、300DPI PNG 与严格分层的 AutoCAD R2010 DXF | 自动检出过时国标、`4-Φ10`、公差带算错、`Ra` 漏写、硬度符号过时与材料工艺矛盾 |
 
 > 英文终端 / 海外协作场景可切换 `--lang en`（查看 [英文批注图](examples/assets/audit_negative_overlay_en.png)）或 `--lang both` 中英双语输出。
 
 ---
 
-## 核心卖点（从 10 秒上手到深度定制）
+## 核心功能
 
-### 1. 跨 CAD 平台「国标工程图自动审图 Linter」（`gb-audit`）
-无需安装商业 CAD、无需改画图习惯，只要能导出 **PDF 或 DXF** 即可全离线批量体检（适用于企业标准化审查、机械课设/毕设自查与 CI 卡口）：
-- **现行国标校验**：覆盖 `GB/T 1800.2-2020` 公差带极限偏差数值核对、40+ 条已废止旧标准代号、`4-Φ10` → `4×Φ10`、光孔/螺纹公差带混用、布氏硬度 `HBW`、材料牌号与铸件/热处理工艺自洽性；
-- **几何与图面碰撞**：文字压线/重叠/倒置、落入左上方 `30°` 标注禁区、60° 表面粗糙度符号几何方向与 `Ra` 校验、剖面线倾角、图框越界、仿宋字体内嵌与缺字 `.notdef` 检查；
-- **GD&T 逻辑闭环**：纯形状公差禁止带基准、同轴度 `Φ` 前缀检查、未定义基准引用、公差层级协调与基准/剖视字母重名冲突；
-- **双语批注图与 CI 输出**：支持 `--lang zh|en|both`、`--strict`（存在 `ERROR` 返回非零退出码）、`--json` 结构化报告与 `--annotate-dir` 生成带防重叠红/橙/蓝标框的 PNG。
-- **双轨图片 / 拍照 / 扫描件闭环**：传入 `.png`/`.jpg`/`.webp` 或无矢量文字的扫描件 PDF 时不再报错退出，自动转为高清切片模式（含 90° 旋正竖排公差条带）+ 离线画质预检 + `--check-texts`/`--check-keyway` 确定性查表 + `--issues-json` / `--overlay-out` 红橙蓝框错图绘制，也支持 `--vlm`（任意 OpenAI 兼容多模态接口，零新增重依赖）命令行一键审照片并出批注图。
+### 1. 参数化国标工程图生成（出图引擎）
+- **同构多格式导出**：调用 `GBDrawingSheet.save(...)` 一次同步生成无限缩放的 **1:1 矢量 PDF**（Type42 字体内嵌）、**300DPI PNG** 与严格分层（`OUTLINE` / `CENTER` / `DIM` / `HATCH` / `TEXT` / `FRAME`）的 **AutoCAD R2010 DXF**；通过 `dxf-to-dwg` 可无头调用本机 `ODAFileConverter` 或 AutoCAD `accoreconsole` 转换 `.dwg`（未安装时安全保留标准 DXF，不干扰既有 CAD 会话）。
+- **双模式出图**：既支持用 `dxf-summary` 提取已有 CAD/DXF 底图几何摘要后通过 `draw_dxf_underlay(...)` 叠加国标标注，也支持纯参数调用内置模板（阶梯轴、盲螺孔局部剖、平键/轮毂键槽 `GB/T 1095-2003`、砂轮越程槽放大图、直齿/斜齿/锥齿轮/蜗轮蜗杆/链轮/棘轮参数表、装配图明细栏与零件序号、`GB/T 1800.2-2020` 公差查表）。
+- **出图内置审图闭环**：传入 `save(..., audit=True)` 可在导出图纸的同时自动运行国标自检并输出审图报告与批注图。
+- **扩展几何建模**：[scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) 仅依赖 `numpy`，按 `GB/T 12204-1990` 正交平面参考系执行车刀三维凸多面体半空间斜切，直接导出标准 **ISO 10303-21 STEP AP214**（`MANIFOLD_SOLID_BREP`）实体。
 
-### 2. 即插即用的 AI Agent Skill + 现行 GB/T 规范库
-仓库根目录自带 [SKILL.md](SKILL.md) 与 [references/annotation_ergonomics.md](references/annotation_ergonomics.md)，可直接挂载至 **Claude Code / Cursor / Codex / Antigravity** 等支持 Agent Skill 的编码助手：
-- 将现行国标布局铁律与公差/GD&T/粗糙度规则直接注入 Agent 上下文；
-- 配合 `scripts/dxf_summary.py` 提取已有 DXF 的视图聚类与关键几何坐标，避免大模型手算坐标产生幻觉。
+### 2. 跨平台国标工程图自动审查（`gb-audit`）
+- **矢量工程图离线审查**：无需商业 CAD，支持 SolidWorks / AutoCAD / CAXA / 中望 CAD / Creo / FreeCAD 导出的 **PDF / DXF**，覆盖 **58 项**现行 GB/T 规范校验（`GB/T 1800.2-2020` 极限偏差数值核对、40+ 条废止标准代号、`4-Φ10` → `4×Φ10`、光孔/螺纹公差混用、`HBW`、材料与工艺自洽）、GD&T 逻辑闭环（形状公差禁带基准、`Φ` 前缀、未定义基准引用、公差层级协调、基准/剖视字母重名冲突）与几何图面碰撞（文字压线/重叠/倒置、左上 `30°` 禁区、60° 粗糙度方向与 `Ra`、剖面线倾角、图框越界、仿宋字体内嵌与缺字检查）。
+- **照片 / 截图 / 扫描件 PDF 双轨审图**：传入 `.png`/`.jpg`/`.webp` 或无矢量文字的扫描件 PDF 时自动切换高清切片模式（含 90° 旋正竖排公差带条带）与离线画质预检，支持 `--check-texts` / `--check-keyway` 确定性查表、`--issues-json` / `--overlay-out` 绘制红橙蓝框错图，以及可选 `--vlm`（OpenAI 兼容多模态接口）直审。
+- **工程化输出**：支持 `--lang zh|en|both`、`--strict`（存在 `ERROR` 时返回非零退出码，用于 CI 卡口）、`--json` 结构化报告与 `--annotate-dir` 生成防重叠标注图。
 
-### 3. 纯 Python 1:1 矢量出图 + 同构分层 DXF / DWG 引擎
-- **同构三件套输出**：调用 `GBDrawingSheet.save(...)` 一次同步生成无限缩放 **矢量 PDF**（Type42 内嵌字体）、**300DPI PNG** 与严格分层（`OUTLINE` / `CENTER` / `DIM` / `HATCH` / `TEXT` / `FRAME`）的 **AutoCAD R2010 DXF**；
-- **内置常用国标查表与参数化模板**：阶梯轴、盲螺孔局部剖、平键/轮毂键槽（`GB/T 1095-2003`）、砂轮越程槽放大图、直齿/斜齿/锥齿轮/蜗轮蜗杆/链轮/棘轮参数表、装配图明细栏与零件序号、`GB/T 1800.2-2020` 公差查表；
-- **无头 DWG 转换桥接**：`dxf_to_dwg.py` 自动探测本机 `ODAFileConverter` 或 AutoCAD `accoreconsole`（支持 `ODA_CONVERTER_PATH` / `AUTOCAD_CORE_CONSOLE` / `AUTOCAD_LOCALE`），未安装时安全保留标准 DXF，不干扰既有 CAD 会话。
-
-### 4. Bonus：纯 NumPy 车刀空间斜切 STEP AP214 解析建模
-[scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) 不依赖 FreeCAD / OpenCASCADE 等重型 CAD 内核，仅用 `numpy` 按 `GB/T 12204-1990` 正交平面参考系（主/副偏角、正交前角/后角、刃倾角）执行三维凸多面体半空间斜切，并直接导出标准 **ISO 10303-21 STEP AP214**（`MANIFOLD_SOLID_BREP`）实体。
+### 3. AI Agent Skill 与 GB/T 工程规范库
+- **即插即用的 Skill 定义**：仓库根目录包含 [SKILL.md](SKILL.md) 与 [references/annotation_ergonomics.md](references/annotation_ergonomics.md)，可直接挂载至 **Claude Code / Cursor / Codex / Antigravity** 等支持 Agent Skill 的工具，将现行 GB/T 布局铁律与公差/GD&T/粗糙度规则注入上下文，并配合 `dxf-summary` 避免大模型手算坐标产生幻觉。
+- **不会写 Python 也能用（3 步）**：
+  1. 克隆本仓库并安装依赖（`pip install -e .` 或 `pip install -r requirements.txt`）；
+  2. 在支持 Skill 的 AI 编码助手中打开本目录（或将 [SKILL.md](SKILL.md) 加入对话上下文）；
+  3. 用自然语言直接下达出图或审图指令，例如：
+     - **出图**：「用 `gb-drawing-kit` 画一根三段阶梯轴工程图（A3 图幅，45钢，带 Φ25k6 轴颈与键槽），导出 PDF/PNG/分层 DXF 并自检到 `ERROR=0`。」
+     - **审图**：「用 `gb-audit` 检查这张工程图（或这个 PDF/DXF），按现行国标输出中文红框错误批注图和修改清单。」
 
 ---
 
@@ -63,34 +62,21 @@ cd gb-drawing-kit
 pip install -e .
 ```
 
-> 或直接克隆后安装依赖运行脚本：
-> ```bash
-> pip install -r requirements.txt
-> ```
-
-### 10 秒体验双轨国标审图 CLI
+或仅安装运行依赖直接运行脚本：
 
 ```bash
-# 1. 对任意矢量工程图 PDF / DXF 执行审图并生成中文红橙蓝批注图（默认 --lang zh）
-gb-audit path/to/drawing.pdf --annotate-dir audit_out
-
-# 2. 对图纸照片 / CAD 截图 / 扫描件 PDF 自动切图预检（含 90° 旋正切片）或启用 --vlm 直审
-gb-audit path/to/photo.png --tiles-dir audit_tiles
-gb-audit path/to/photo.jpg --vlm --lang zh   # 需配置 GB_AUDIT_VLM_API_KEY 或 OPENAI_API_KEY
-
-# 3. 确定性核验从图片抄录的标注文本与平键键槽（GB/T 1800.2 + GB/T 1095）
-gb-audit --check-texts "2-M6-7H ↓18" "Φ25g6(-0.007/-0.020)" --sections A—A B—B --datums A B --check-keyway "d=25,b=8,h=21.5,tol=0.2"
-
-# 4. 切换英文批注或中英对照，配合 --strict 用于 CI 卡口
-gb-audit path/to/drawing.pdf --lang en --strict --annotate-dir audit_out
-gb-audit path/to/drawing.pdf --lang both --json
-
-# 5. 运行仓库自带正/负例 Demo
-python examples/stepped_shaft_demo.py --out-dir examples/assets
-python examples/audit_negative_demo.py --out-dir examples/assets --lang all
+pip install -r requirements.txt
 ```
 
-### Python 编程出图 + 自动审图最小示例
+### 方式一：生成国标工程图（Python API & 示例）
+
+运行仓库自带的阶梯轴出图示例（同步输出矢量 PDF、300DPI PNG 与分层 DXF）：
+
+```bash
+python examples/stepped_shaft_demo.py --out-dir examples/assets
+```
+
+最小 Python 编程出图 + 自动自检示例：
 
 ```python
 from gb_drawing_kit import GBDrawingSheet, lookup_iso_tol
@@ -131,6 +117,31 @@ report = sheet.save(
 )
 print(report["audit"]["summary"])
 ```
+
+### 方式二：自动审查已有图纸（PDF / DXF / 照片 CLI）
+
+```bash
+# 1. 对任意矢量工程图 PDF / DXF 执行审图并生成中文红橙蓝批注图（默认 --lang zh）
+gb-audit path/to/drawing.pdf --annotate-dir audit_out
+
+# 2. 对图纸照片 / CAD 截图 / 扫描件 PDF 自动切图预检（含 90° 旋正切片）或启用 --vlm 直审
+gb-audit path/to/photo.png --tiles-dir audit_tiles
+gb-audit path/to/photo.jpg --vlm --lang zh   # 需配置 GB_AUDIT_VLM_API_KEY 或 OPENAI_API_KEY
+
+# 3. 确定性核验从图片抄录的标注文本与平键键槽（GB/T 1800.2 + GB/T 1095）
+gb-audit --check-texts "2-M6-7H ↓18" "Φ25g6(-0.007/-0.020)" --sections A—A B—B --datums A B --check-keyway "d=25,b=8,h=21.5,tol=0.2"
+
+# 4. 切换英文批注或中英对照，配合 --strict 用于 CI 卡口
+gb-audit path/to/drawing.pdf --lang en --strict --annotate-dir audit_out
+gb-audit path/to/drawing.pdf --lang both --json
+
+# 5. 运行仓库自带负例审图 Demo
+python examples/audit_negative_demo.py --out-dir examples/assets --lang all
+```
+
+### 方式三：作为 AI Agent Skill 使用
+
+将仓库目录放入 Claude Code / Cursor / Codex / Antigravity 的 Skill 目录，或在对话中引用 [SKILL.md](SKILL.md)，即可直接用自然语言调用上述全部出图模板、DXF 底图叠加流程与 `gb-audit` 审图流水线。
 
 ---
 
