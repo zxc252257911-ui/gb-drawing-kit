@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gb-drawing-kit"
+version = "3.0.0"
+description = "Automated GB/T mechanical engineering drawing auditor (PDF/DXF linter with bilingual visual overlay) and pure-Python parametric vector PDF/DXF generator"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "zxc252257911-ui", email = "zxc252257911@gmail.com" },
+]
+requires-python = ">=3.10"
+keywords = ["gb-t", "engineering-drawing", "cad", "dxf", "gdt", "linter", "mechanical-engineering", "ezdxf"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Manufacturing",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "ezdxf>=1.1",
+    "matplotlib>=3.7",
+    "PyMuPDF>=1.23",
+    "Pillow>=10.0",
+    "numpy>=1.24",
+    "fonttools>=4.40",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "ruff>=0.4",
+]
+
+[project.urls]
+Homepage = "https://github.com/zxc252257911-ui/gb-drawing-kit"
+Repository = "https://github.com/zxc252257911-ui/gb-drawing-kit"
+Issues = "https://github.com/zxc252257911-ui/gb-drawing-kit/issues"
+
+[project.scripts]
+gb-audit = "gb_drawing_kit.gb_audit:main"
+dxf-summary = "gb_drawing_kit.dxf_summary:main"
+dxf-to-dwg = "gb_drawing_kit.dxf_to_dwg:main"
+
+[tool.setuptools]
+packages = ["gb_drawing_kit"]
+
+[tool.setuptools.package-dir]
+gb_drawing_kit = "scripts"

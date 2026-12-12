@@ -1,0 +1,41 @@
+# -*- coding: utf-8 -*-
+"""gb_drawing_kit — GB/T 机械工程图出图与自动审图套件。"""
+
+from __future__ import annotations
+
+__version__ = "3.0.0"
+
+from .dxf_summary import summarize_dxf
+from .dxf_to_dwg import convert_dxf_to_dwg, discover_dwg_converters
+from .gb_audit import AUDIT_RULE_I18N, audit_dxf, audit_file, audit_pdf, format_rule_label, render_audit_overlay
+from .gb_drawing_kit import GBDrawingSheet
+from .gb_spatial_cutting import (
+    ToolAnglesSpec,
+    build_oblique_cutter_body,
+    export_polyhedron_step,
+    verify_tool_angles,
+)
+from .gb_tables import build_gear_params
+from .gb_templates import lookup_iso_tol, lookup_keyway, lookup_spline
+
+__all__ = [
+    "__version__",
+    "AUDIT_RULE_I18N",
+    "GBDrawingSheet",
+    "ToolAnglesSpec",
+    "audit_dxf",
+    "audit_file",
+    "audit_pdf",
+    "build_gear_params",
+    "build_oblique_cutter_body",
+    "convert_dxf_to_dwg",
+    "discover_dwg_converters",
+    "export_polyhedron_step",
+    "format_rule_label",
+    "lookup_iso_tol",
+    "lookup_keyway",
+    "lookup_spline",
+    "render_audit_overlay",
+    "summarize_dxf",
+    "verify_tool_angles",
+]

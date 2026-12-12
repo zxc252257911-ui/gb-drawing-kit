@@ -1,0 +1,66 @@
+---
+name: gb-drawing-kit
+description: "GB/T 机械工程图 3.0 套件（轴/齿轮/蜗轮蜗杆/花键/弹簧/端盖/法兰/支架/装配图，矢量 PDF/PNG + 分层真尺寸 DXF/DWG + 自动国标审图 + 空间斜切 STEP 建模）。"
+---
+
+# 机械工程图 3.0 套件
+
+## 适用场景与运行原则
+
+1. **核心能力**：面向机械工程图绘制、手工抄图参考与标准交付件导出，可一步生成矢量 **PDF**、**300DPI PNG** 及严格分层的真尺寸 **DXF/DWG**，并自动完成 GB/T 碰撞与语义审图。
+2. **Python 环境与字体**：
+   - 运行 Python 时设置 `PYTHONUTF8=1`，依赖 `ezdxf`、`matplotlib`、`pymupdf`、`PIL`、`numpy`、`fontTools`。
+   - 跨平台优先自动探测仿宋字体（支持通过环境变量 `GB_DRAWING_FONT` 显式指定字体路径；Linux/macOS 可搭配开源 `FandolFang` 或 Noto CJK），矢量 PDF 内嵌 Type42 字体。
+3. **三条止损红线**：
+   - **禁止交互式 COM/MCP 逐条标注**：不要通过外部 CAD 接口逐条创建尺寸、公差、粗糙度或剖面。
+   - **已有 `.dxf` 优先叠加渲染**：先提取几何摘要，再直接用 `GBDrawingSheet` 叠加标注并导出。
+   - **审图脚本优先 + 视觉复核 ≤ 2 轮**：导出后优先执行 `scripts/gb_audit.py --strict`（或 `sheet.save(..., audit=True)`），再通过图像复核 PNG，避免无效微调循环。
+
+---
+
+## 模块架构与高频 API 速查
+
+脚本位于 `scripts/` 目录，常用接口均已挂载至 `GBDrawingSheet`：
+
+| 模块 | 职责 | 核心函数 / 门面方法 |
+| :--- | :--- | :--- |
+| `gb_drawing_kit.py` | 1:1 国标画布、同构 DXF/DWG 后端与标注 | `GBDrawingSheet(..., gb_strict_margin=True, view_scale=1.0)`, `set_view_scale`/`scaled_view`, `draw_border_and_title_block`, `draw_multi_zone_frames`, `draw_dxf_underlay`, `draw_hatch_loops`, `draw_thin_black_section`, `draw_symmetry_mark`, `add_linear_dim(..., envelope=...)`, `add_diameter_dim`, `add_vertical_diameter_dim(..., datum_side=..., envelope=...)`, `add_angular_dim`, `add_radius_dim`, `add_equal_pitch_dim`, `add_arc_length_dim`, `add_leader_note`, `add_hole_callout`, `add_center_hole_callout`, `add_spline_callout`, `add_taper_callout`, `add_slope_callout`, `add_roughness`（支持五位置 `a`/`b`/`c`/`d`/`e` 及 `all_around` 全周圆圈）, `add_general_roughness`, `add_gdt_frame`/`add_gdt_frames`（支持 `vertical`/`bottom_note`/`Ⓜ`/`Ⓛ`/`Ⓔ`/`Ⓡ`）, `add_datum_symbol`, `add_section_cut`, `add_view_label`, `add_detail_view_call`/`add_detail_view_label`, `lookup_iso_tol`, `export_dxf`, `export_dwg`, `save(..., audit=True)` |
+| `gb_tables.py` | 齿轮/链轮/棘轮/系列表/明细栏/序号 | `build_gear_params`（支持 `bevel`/`spur`/`helical`/`worm`/`worm_wheel`/`sprocket`/`ratchet`）, `draw_gear_param_table`, `draw_generic_table`, `draw_hole_table`, `draw_parts_list`, `add_part_number`, `draw_part_numbers`, `add_group_part_numbers` |
+| `gb_templates.py` | 轴类/传动件/标准件全模板 | `lookup_iso_tol`（`GB/T 1800.2-2020` 精确查表）, `lookup_keyway`, `lookup_spline`, `draw_stepped_shaft`, `draw_blind_threaded_hole_section`, `add_threaded_hole_callout`, `draw_keyway_section_view`, `draw_hub_keyway_view`, `draw_undercut_detail_view`, `draw_bolt_circle`, `draw_spur_gear_section`, `draw_bevel_gear_section`, `draw_worm_wheel_section`, `draw_spline_shaft_views`, `draw_spline_hub_views`, `draw_hex_bolt`, `draw_hex_nut`, `draw_flat_key`, `draw_rolling_bearing`, `draw_felt_seal`, `draw_slotted_screw`, `draw_socket_head_screw`, `draw_set_screw`, `draw_helical_spring`, `draw_spring_washer`, `draw_retaining_ring`, `draw_round_nut_and_washer`, `draw_woodruff_key` |
+| `gb_audit.py` | 国标 + 字形 + 语义闭环审图（支持 `--lang zh\|en\|both`） | `audit_pdf`, `audit_dxf`, `audit_file`, `render_audit_overlay`, `format_rule_label` |
+| `dxf_summary.py` | DXF 视图聚类与几何摘要 | `summarize_dxf` |
+| `dxf_to_dwg.py` | 无头 DXF→DWG 转换桥接 | `discover_dwg_converters`, `convert_dxf_to_dwg` |
+| `gb_spatial_cutting.py` | 空间正交平面斜切三维建模 | `ToolAnglesSpec`, `build_oblique_cutter_body`, `verify_tool_angles`, `export_polyhedron_step` |
+
+---
+
+## 三种输入模式标准流程
+
+1. **已有工程图或 `.dxf` 底图（推荐）**：
+   - 若输入为三维工程图源文件，先通过可用的外部 CAD 导出工具一次性无损导出 `.dxf`，随即脱离外部 CAD。
+   - 运行几何摘要提取关键视图包围盒与圆心/边界坐标：
+     ```powershell
+     python scripts/dxf_summary.py "<输入.dxf>" --json
+     ```
+   - 用 `GBDrawingSheet.draw_dxf_underlay(...)` 载入底图（非 1:1 视图使用 `with sheet.scaled_view(scale):`），叠加国标标注后调用 `sheet.save(..., dxf_path=..., dwg_path=..., audit=True)`。
+2. **纯参数 / 几何说明（无 3D 模型或 DXF）**：
+   - 直接调用 `gb_templates` 与 `gb_tables` 中的参数化模板在真实毫米坐标下绘图并一步导出审图。
+3. **要求交付 `.SLDDRW` 或 `.DWG` 源文件**：
+   - `.SLDDRW` 仅在明确要求时按对应宿主工具链规范生成主视图与常规尺寸并导出 PDF 复核碰撞，不陷入复杂接口试错。
+   - `.DWG` 优先由 `GBDrawingSheet.save(..., dxf_path=..., dwg_path=...)` 导出同构分层国标 DXF 并经 `dxf_to_dwg` 无头转换。
+
+---
+
+## 国标硬约束与人体工学红线
+
+出图前必须查阅并遵守 [`references/annotation_ergonomics.md`](references/annotation_ergonomics.md)，核心铁律如下：
+
+1. **图幅与投影（GB/T 14689-2008 / GB/T 4457.4-2002）**：强制第一角投影（标题栏右下角“左小右大圆台 + 右侧同心圆”）；装订边 `25mm`，A3/A4 周边 `c=5mm`、A0~A2 为 `10mm`；按外形比例选用最紧凑图幅（主体及标注占有效作图区 `45%~70%`）。
+2. **尺寸与公差（GB/T 4458.4 / 4458.5 / 1800.2-2020）**：同侧阶梯特征内小外大紧贴轮廓；禁止封闭尺寸链与欠约束；避开左上方 `30°` 禁区；禁用旧版数量连字符（`4-Φ7` → `4×Φ7`）与小数乘 `Φ`；ISO 公差带查表“前不含后含”须经 `lookup_iso_tol` 校核，零偏差个位对齐，仅紧跟 ISO 公差带代号的极限偏差加圆括号。
+3. **基准与形位公差（GB/T 1182-2018 / GB/T 4249-2018）**：轮廓要素箭头/基准三角形**错开尺寸线**，中心要素（轴线/中心面）**严格对齐直径或宽度尺寸线**（严禁直指点画线、严禁基准直连框格）；直线度/平面度/圆度/圆柱度**严禁带基准**；双轴承轴建公共基准 `A-B`，基准字母避让剖切字母；横向窄区用**自下而上竖排框格**；圆柱/圆内公差带**必加 `Φ`**（配理论正确尺寸方框），平面/圆度/圆柱度/对称/跳动**禁加 `Φ`**；包容要求 `Ⓔ` 标于尺寸后，实体/可逆修正符 `Ⓜ`/`Ⓛ`/`Ⓡ` 标于公差/基准后；公差带宽度方向不同须分标；严格满足 `形状 < 方向 < 位置` 与 `平行度 < 距离公差`。
+4. **表面结构与材料工艺（GB/T 131-2006 / GB/T 1031-2009 / GB/T 231.1-2018）**：尖端必须从材料外指向并接触被标注表面，符号正立（底面/右面用带箭头指引线水平引出，左侧面可逆时针 90° 竖排）、保留 `Ra`/`Rz` 参数代号；**位置 `c`（工艺/涂层）在横线正上方，位置 `a`/`b`（表面结构要求，含 `U`/`L`/`max`/传输带）在横线正下方垂直排列**，位置 `d`（纹理）/位置 `e`（余量）分居符号底右/底左；`0.025~6.3 μm` 优先选 `Ra`、`Rsm`/`Rmr(c)` 禁单用；禁止标题栏上方空写 `▽ (√)`（铸件毛坯为主用 `◯√ (√)`，简化代号用 `▽y = ...`）；布氏硬度统一用 `HBW`；材料牌号、热处理硬度与技术要求（如倒角须写“**其**表面粗糙度”）须物理自洽。
+5. **自动审图与交付**：
+   ```powershell
+   python -X utf8 scripts/gb_audit.py "<输出.pdf>" --strict --lang zh --annotate-dir "<临时目录>"
+   ```
+   确认 `ERROR=0` 后再用图像查看复核 PNG；若用户需要手工抄图参考，可在回复中附带**手绘尺规抄图速查表**（汇总分段尺寸公差、键槽深度、退刀槽、形位公差、粗糙度及技术要求）。
