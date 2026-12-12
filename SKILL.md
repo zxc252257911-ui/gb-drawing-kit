@@ -27,7 +27,8 @@ description: "GB/T 机械工程图 3.0 套件（轴/齿轮/蜗轮蜗杆/花键/�
 | `gb_drawing_kit.py` | 1:1 国标画布、同构 DXF/DWG 后端与标注 | `GBDrawingSheet(..., gb_strict_margin=True, view_scale=1.0)`, `set_view_scale`/`scaled_view`, `draw_border_and_title_block`, `draw_multi_zone_frames`, `draw_dxf_underlay`, `draw_hatch_loops`, `draw_thin_black_section`, `draw_symmetry_mark`, `add_linear_dim(..., envelope=...)`, `add_diameter_dim`, `add_vertical_diameter_dim(..., datum_side=..., envelope=...)`, `add_angular_dim`, `add_radius_dim`, `add_equal_pitch_dim`, `add_arc_length_dim`, `add_leader_note`, `add_hole_callout`, `add_center_hole_callout`, `add_spline_callout`, `add_taper_callout`, `add_slope_callout`, `add_roughness`（支持五位置 `a`/`b`/`c`/`d`/`e` 及 `all_around` 全周圆圈）, `add_general_roughness`, `add_gdt_frame`/`add_gdt_frames`（支持 `vertical`/`bottom_note`/`Ⓜ`/`Ⓛ`/`Ⓔ`/`Ⓡ`）, `add_datum_symbol`, `add_section_cut`, `add_view_label`, `add_detail_view_call`/`add_detail_view_label`, `lookup_iso_tol`, `export_dxf`, `export_dwg`, `save(..., audit=True)` |
 | `gb_tables.py` | 齿轮/链轮/棘轮/系列表/明细栏/序号 | `build_gear_params`（支持 `bevel`/`spur`/`helical`/`worm`/`worm_wheel`/`sprocket`/`ratchet`）, `draw_gear_param_table`, `draw_generic_table`, `draw_hole_table`, `draw_parts_list`, `add_part_number`, `draw_part_numbers`, `add_group_part_numbers` |
 | `gb_templates.py` | 轴类/传动件/标准件全模板 | `lookup_iso_tol`（`GB/T 1800.2-2020` 精确查表）, `lookup_keyway`, `lookup_spline`, `draw_stepped_shaft`, `draw_blind_threaded_hole_section`, `add_threaded_hole_callout`, `draw_keyway_section_view`, `draw_hub_keyway_view`, `draw_undercut_detail_view`, `draw_bolt_circle`, `draw_spur_gear_section`, `draw_bevel_gear_section`, `draw_worm_wheel_section`, `draw_spline_shaft_views`, `draw_spline_hub_views`, `draw_hex_bolt`, `draw_hex_nut`, `draw_flat_key`, `draw_rolling_bearing`, `draw_felt_seal`, `draw_slotted_screw`, `draw_socket_head_screw`, `draw_set_screw`, `draw_helical_spring`, `draw_spring_washer`, `draw_retaining_ring`, `draw_round_nut_and_washer`, `draw_woodruff_key` |
-| `gb_audit.py` | 国标 + 字形 + 语义闭环审图（支持 `--lang zh\|en\|both`） | `audit_pdf`, `audit_dxf`, `audit_file`, `render_audit_overlay`, `format_rule_label` |
+| `gb_audit.py` | 国标 + 字形 + 语义闭环审图（支持 `--lang zh\|en\|both`、`--tiles-dir`、`--vlm`） | `audit_pdf`, `audit_dxf`, `audit_file`, `render_audit_overlay`, `format_rule_label` |
+| `gb_image_audit.py` | 照片/CAD 截图/扫描 PDF 切图预检与确定性标注核验 | `audit_image`, `prepare_image_audit_tiles`, `audit_extracted_annotations`, `run_vlm_image_audit` |
 | `dxf_summary.py` | DXF 视图聚类与几何摘要 | `summarize_dxf` |
 | `dxf_to_dwg.py` | 无头 DXF→DWG 转换桥接 | `discover_dwg_converters`, `convert_dxf_to_dwg` |
 | `gb_spatial_cutting.py` | 空间正交平面斜切三维建模 | `ToolAnglesSpec`, `build_oblique_cutter_body`, `verify_tool_angles`, `export_polyhedron_step` |
@@ -48,6 +49,17 @@ description: "GB/T 机械工程图 3.0 套件（轴/齿轮/蜗轮蜗杆/花键/�
 3. **要求交付 `.SLDDRW` 或 `.DWG` 源文件**：
    - `.SLDDRW` 仅在明确要求时按对应宿主工具链规范生成主视图与常规尺寸并导出 PDF 复核碰撞，不陷入复杂接口试错。
    - `.DWG` 优先由 `GBDrawingSheet.save(..., dxf_path=..., dwg_path=...)` 导出同构分层国标 DXF 并经 `dxf_to_dwg` 无头转换。
+4. **照片 / CAD 截图 / 扫描件 PDF 审图（拍照即审闭环）**：
+   - 先执行切片与离线画质预检（自动把竖排直径公差带顺时针旋正 90° 并放大 2 倍）：
+     ```powershell
+     python -X utf8 scripts/gb_audit.py "<输入图片或扫描PDF>" --tiles-dir "<临时切片目录>" --lang zh
+     ```
+   - 逐张读取生成的 7 张高清局部切片，精确抄录尺寸、公差带代号及极限偏差、键槽宽/底高、材料牌号、基准与剖切字母、技术要求，并用视觉检查粗糙度 `Ra` 是否错标在横线上方、第一角投影符号是否画反；
+   - 将抄录结果喂回确定性核验引擎（严禁靠大模型心算公差或键槽深度）：
+     ```powershell
+     python -X utf8 scripts/gb_audit.py --check-texts "<文本1>" "<文本2>" --material "45钢" --sections A—A B—B --datums A B --check-keyway "d=25,b=8,h=21.5,tol=0.2" --lang zh
+     ```
+   - 汇总切片视觉检出项与 Python 确定性核验结果，输出分级整改报告并清理临时切片目录。
 
 ---
 

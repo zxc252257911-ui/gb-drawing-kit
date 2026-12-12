@@ -8,12 +8,12 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-52-orange)
+![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-57-orange)
 ![Agent Skill](https://img.shields.io/badge/AI%20Agent%20Skill-Ready-purple)
 
 </div>
 
-把 **SolidWorks / AutoCAD / CAXA / 中望 CAD / Creo / FreeCAD** 导出的工程图 **PDF 或 DXF** 丢进去，一行命令自动查出 **52 类现行国标错误与图面碰撞**，输出带防重叠中/英红橙蓝框的整改批注图；同时自带纯 Python 参数化 1:1 国标矢量出图与同构分层 DXF/DWG 引擎，以及开箱即用的 **Agent Skill**。
+把 **SolidWorks / AutoCAD / CAXA / 中望 CAD / Creo / FreeCAD** 导出的工程图 **PDF 或 DXF** 丢进去，一行命令自动查出 **57 类现行国标错误与图面碰撞**，输出带防重叠中/英红橙蓝框的整改批注图；遇到**手机拍的纸质图纸、CAD 截图或扫描件 PDF**，也能自动切出高清放大切片（含 90° 旋正的竖排公差带）并联动 AI 视觉 + Python 确定性查表完成「拍照即审」。同时自带纯 Python 1:1 国标矢量出图与同构分层 DXF/DWG 引擎，以及开箱即用的 **Agent Skill**。
 
 ---
 
@@ -36,6 +36,7 @@
 - **几何与图面碰撞**：文字压线/重叠/倒置、落入左上方 `30°` 标注禁区、60° 表面粗糙度符号几何方向与 `Ra` 校验、剖面线倾角、图框越界、仿宋字体内嵌与缺字 `.notdef` 检查；
 - **GD&T 逻辑闭环**：纯形状公差禁止带基准、同轴度 `Φ` 前缀检查、未定义基准引用、公差层级协调与基准/剖视字母重名冲突；
 - **双语批注图与 CI 输出**：支持 `--lang zh|en|both`、`--strict`（存在 `ERROR` 返回非零退出码）、`--json` 结构化报告与 `--annotate-dir` 生成带防重叠红/橙/蓝标框的 PNG。
+- **双轨图片 / 拍照 / 扫描件闭环**：传入 `.png`/`.jpg`/`.webp` 或无矢量文字的扫描件 PDF 时不再报错退出，自动转为高清切片模式（含 90° 旋正竖排公差条带）+ 离线画质预检 + `--check-texts`/`--check-keyway` 确定性查表，也支持 `--vlm`（任意 OpenAI 兼容多模态接口，零新增重依赖）命令行一键审照片。
 
 ### 2. 即插即用的 AI Agent Skill + 现行 GB/T 规范库
 仓库根目录自带 [SKILL.md](SKILL.md) 与 [references/annotation_ergonomics.md](references/annotation_ergonomics.md)，可直接挂载至 **Claude Code / Cursor / Codex / Antigravity** 等支持 Agent Skill 的编码助手：
@@ -67,17 +68,24 @@ pip install -e .
 > pip install -r requirements.txt
 > ```
 
-### 10 秒体验国标审图 CLI
+### 10 秒体验双轨国标审图 CLI
 
 ```bash
-# 1. 对任意工程图 PDF / DXF 执行审图并生成中文红橙蓝批注图（默认 --lang zh）
+# 1. 对任意矢量工程图 PDF / DXF 执行审图并生成中文红橙蓝批注图（默认 --lang zh）
 gb-audit path/to/drawing.pdf --annotate-dir audit_out
 
-# 2. 切换英文批注或中英对照，配合 --strict 用于 CI 卡口
+# 2. 对图纸照片 / CAD 截图 / 扫描件 PDF 自动切图预检（含 90° 旋正切片）或启用 --vlm 直审
+gb-audit path/to/photo.png --tiles-dir audit_tiles
+gb-audit path/to/photo.jpg --vlm --lang zh   # 需配置 GB_AUDIT_VLM_API_KEY 或 OPENAI_API_KEY
+
+# 3. 确定性核验从图片抄录的标注文本与平键键槽（GB/T 1800.2 + GB/T 1095）
+gb-audit --check-texts "2-M6-7H ↓18" "Φ25g6(-0.007/-0.020)" --sections A—A B—B --datums A B --check-keyway "d=25,b=8,h=21.5,tol=0.2"
+
+# 4. 切换英文批注或中英对照，配合 --strict 用于 CI 卡口
 gb-audit path/to/drawing.pdf --lang en --strict --annotate-dir audit_out
 gb-audit path/to/drawing.pdf --lang both --json
 
-# 3. 运行仓库自带正/负例 Demo
+# 5. 运行仓库自带正/负例 Demo
 python examples/stepped_shaft_demo.py --out-dir examples/assets
 python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 ```
@@ -138,10 +146,10 @@ print(report["audit"]["summary"])
 
 ---
 
-## 全部 52 项国标审图规则清单
+## 全部 57 项国标审图规则清单
 
 <details>
-<summary>点击展开查看 52 项内置规则码（支持 <code>--lang zh | en | both</code>）</summary>
+<summary>点击展开查看 57 项内置规则码（支持 <code>--lang zh | en | both</code>）</summary>
 
 | # | 规则码 (`code`) | 中文标签 (`zh`) | 英文标签 (`en`) |
 | :---: | :--- | :--- | :--- |
@@ -197,6 +205,11 @@ print(report["audit"]["summary"])
 | 50 | `THREAD_DEPTH_CONFLICT` | 螺纹与底孔深度冲突 | Thread Depth Conflict |
 | 51 | `THREAD_MISSING_TOL_ZONE` | 螺纹漏标公差带 | Thread Missing Tol Zone |
 | 52 | `TOLERANCE_ORDER_ERROR` | 上下偏差顺序错误 | Tolerance Order Error |
+| 53 | `IMAGE_LOW_RESOLUTION` | 图片分辨率偏低 | Low Image Resolution |
+| 54 | `IMAGE_BLURRY_OR_LOW_CONTRAST` | 图片模糊或对比度低 | Blurry or Low Contrast |
+| 55 | `IMAGE_COLOR_OR_PHOTO_CAST` | 含彩色或拍照底色 | Color Cast / Photo Background |
+| 56 | `KEYWAY_SPEC_MISMATCH` | 键槽尺寸或公差不符 | Keyway Spec Mismatch |
+| 57 | `RASTER_INPUT_NEEDS_VISUAL_AUDIT` | 位图转入混合审图 | Raster Hybrid Audit Mode |
 
 </details>
 

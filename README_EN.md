@@ -8,12 +8,12 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-52-orange)
+![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-57-orange)
 ![Agent Skill](https://img.shields.io/badge/AI%20Agent%20Skill-Ready-purple)
 
 </div>
 
-Drop any engineering drawing **PDF or DXF** exported from **SolidWorks, AutoCAD, CAXA, ZWCAD, Creo, or FreeCAD** into `gb-audit` to detect **52 categories of Chinese GB/T standard violations and layout collisions**—complete with non-overlapping bilingual visual overlay PNGs. Also ships a pure-Python 1:1 parametric vector drawing & layered DXF/DWG engine and a ready-to-mount **AI Agent Skill**.
+Drop any engineering drawing **PDF or DXF** exported from **SolidWorks, AutoCAD, CAXA, ZWCAD, Creo, or FreeCAD** into `gb-audit` to detect **57 categories of Chinese GB/T standard violations and layout collisions**—complete with non-overlapping bilingual visual overlay PNGs. For **photos, CAD screenshots, and scanned PDFs**, `gb-audit` automatically runs image quality pre-checks, exports 7 zoomed tiles (including a 90°-rotated strip for vertical tolerances), and verifies extracted specs deterministically via Agent Skill or optional `--vlm`. Also ships a pure-Python 1:1 parametric vector drawing & layered DXF/DWG engine.
 
 ---
 
@@ -36,6 +36,7 @@ No proprietary CAD seat required—works on any exported **PDF or DXF**:
 - **Geometry & Layout Collision Checks**: Detects text overlap, text-line collisions, upside-down text, text in the upper-left `30°` forbidden zone, inverted 60° roughness V-symbols, missing `Ra`/`Rz`, hatch angles, border overflows, and missing font glyphs.
 - **GD&T Consistency**: Rejects datums on form tolerances, enforces `Φ` prefixes where cylindrical zones apply, catches undefined datum letters, checks tolerance hierarchy, and flags datum/section letter collisions.
 - **Bilingual CLI & CI Ready**: Supports `--lang zh|en|both`, `--strict` (non-zero exit on `ERROR`), `--json`, and `--annotate-dir`.
+- **Dual-Track Raster & Scanned PDF Support**: Accepts `.png`/`.jpg`/`.webp` screenshots, camera photos, and image-only PDFs—generating 7 zoomed tiles (`--tiles-dir`), deterministic `--check-texts`/`--check-keyway` lookup verification, and optional OpenAI-compatible `--vlm` inspection with zero heavy OCR dependencies.
 
 ### 2. Drop-in AI Agent Skill + GB/T Annotation Ruleset
 Includes [SKILL.md](SKILL.md) and [references/annotation_ergonomics.md](references/annotation_ergonomics.md) for **Claude Code, Cursor, Codex, and Antigravity**, paired with `dxf-summary` to extract view clusters and anchor coordinates from existing DXF files without flooding LLM context.
@@ -69,8 +70,15 @@ pip install -r requirements.txt
 ### Run the Linter in 10 Seconds
 
 ```bash
-# Audit PDF/DXF with English labels and generate visual overlay PNG
+# Audit vector PDF/DXF with English labels and generate visual overlay PNG
 gb-audit path/to/drawing.pdf --lang en --annotate-dir audit_out
+
+# Photo / CAD screenshot / scanned PDF: generate 7 zoomed audit tiles or run --vlm
+gb-audit path/to/photo.png --tiles-dir audit_tiles --lang en
+gb-audit path/to/photo.jpg --vlm --lang en
+
+# Deterministically verify extracted tolerances & keyways from a photo
+gb-audit --check-texts "2-M6-7H ↓18" "Φ25g6(-0.007/-0.020)" --sections A—A B—B --datums A B --check-keyway "d=25,b=8,h=21.5,tol=0.2" --lang en
 
 # Strict CI gate + JSON output
 gb-audit path/to/drawing.pdf --lang en --strict --json
@@ -94,10 +102,10 @@ python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 
 ---
 
-## Complete List of 52 Audit Rules
+## Complete List of 57 Audit Rules
 
 <details>
-<summary>Expand all 52 rule codes (<code>--lang zh | en | both</code>)</summary>
+<summary>Expand all 57 rule codes (<code>--lang zh | en | both</code>)</summary>
 
 | # | Code | English (`en`) | Chinese (`zh`) |
 | :---: | :--- | :--- | :--- |
@@ -153,6 +161,11 @@ python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 | 50 | `THREAD_DEPTH_CONFLICT` | Thread Depth Conflict | 螺纹与底孔深度冲突 |
 | 51 | `THREAD_MISSING_TOL_ZONE` | Thread Missing Tol Zone | 螺纹漏标公差带 |
 | 52 | `TOLERANCE_ORDER_ERROR` | Tolerance Order Error | 上下偏差顺序错误 |
+| 53 | `IMAGE_LOW_RESOLUTION` | Low Image Resolution | 图片分辨率偏低 |
+| 54 | `IMAGE_BLURRY_OR_LOW_CONTRAST` | Blurry or Low Contrast | 图片模糊或对比度低 |
+| 55 | `IMAGE_COLOR_OR_PHOTO_CAST` | Color Cast / Photo Background | 含彩色或拍照底色 |
+| 56 | `KEYWAY_SPEC_MISMATCH` | Keyway Spec Mismatch | 键槽尺寸或公差不符 |
+| 57 | `RASTER_INPUT_NEEDS_VISUAL_AUDIT` | Raster Hybrid Audit Mode | 位图转入混合审图 |
 
 </details>
 

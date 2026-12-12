@@ -206,18 +206,141 @@ class TestGBDrawingKit(unittest.TestCase):
             self.assertFalse(missing, msg=f"负例漏检规则码: {missing}, 实际检出: {codes}")
             self.assertTrue(png_p.is_file() and png_p.stat().st_size > 1000)
 
-    def test_all_52_audit_rules_have_bilingual_i18n(self) -> None:
+    def test_all_audit_rules_have_bilingual_i18n(self) -> None:
         import gb_audit
 
-        src = (SCRIPTS_DIR / "gb_audit.py").read_text(encoding="utf-8")
-        codes = sorted(set(re.findall(r'_make_issue\(\s*"([A-Z0-9_]+)"', src)))
-        self.assertGreaterEqual(len(codes), 52)
-        for code in codes:
+        codes: set[str] = set()
+        for fname in ("gb_audit.py", "gb_image_audit.py"):
+            src = (SCRIPTS_DIR / fname).read_text(encoding="utf-8")
+            codes.update(re.findall(r'_make_issue\(\s*"([A-Z0-9_]+)"', src))
+        self.assertGreaterEqual(len(codes), 57)
+        for code in sorted(codes):
             self.assertIn(code, gb_audit.AUDIT_RULE_I18N, msg=f"缺少双语映射: {code}")
             entry = gb_audit.AUDIT_RULE_I18N[code]
             self.assertTrue(entry.get("zh"), msg=f"{code} 缺少 zh 标签")
             self.assertTrue(entry.get("en"), msg=f"{code} 缺少 en 标签")
             self.assertTrue(entry.get("en_detail"), msg=f"{code} 缺少 en_detail")
+
+    def test_image_audit_and_tiles_generation(self) -> None:
+        from PIL import Image
+        import gb_audit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            img_p = tmp_dir / "drawing.png"
+            tiles_dir = tmp_dir / "tiles"
+            Image.new("RGB", (1024, 724), (255, 255, 255)).save(img_p)
+
+            rep = gb_audit.audit_file(str(img_p), tiles_dir=str(tiles_dir))
+            self.assertEqual(rep["file_type"], "image")
+            codes = {it["code"] for it in rep["issues"]}
+            self.assertIn("RASTER_INPUT_NEEDS_VISUAL_AUDIT", codes)
+            self.assertIn("IMAGE_LOW_RESOLUTION", codes)
+            self.assertEqual(len(rep.get("tiles", [])), 7)
+            self.assertTrue((tiles_dir / "07_vertical_dims_rot90.png").is_file())
+
+    def test_scanned_pdf_auto_detection(self) -> None:
+        from PIL import Image
+        import pymupdf
+        import gb_audit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            img_p = tmp_dir / "scan_src.png"
+            pdf_p = tmp_dir / "scanned.pdf"
+            tiles_dir = tmp_dir / "scan_tiles"
+            Image.new("RGB", (1600, 1130), (250, 250, 250)).save(img_p)
+
+            doc = pymupdf.open()
+            page = doc.new_page(width=842, height=595)
+            page.insert_image(page.rect, filename=str(img_p))
+            doc.save(str(pdf_p))
+            doc.close()
+
+            rep = gb_audit.audit_pdf(str(pdf_p), tiles_dir=str(tiles_dir))
+            self.assertEqual(rep["file_type"], "scanned_pdf")
+            codes = {it["code"] for it in rep["issues"]}
+            self.assertIn("RASTER_INPUT_NEEDS_VISUAL_AUDIT", codes)
+            self.assertEqual(len(rep.get("tiles", [])), 7)
+
+    def test_extracted_annotations_deterministic_check(self) -> None:
+        import gb_image_audit
+
+        rep = gb_image_audit.audit_extracted_annotations(
+            texts=[
+                "2-M6-7H ↓18",
+                "Φ25g6(-0.007/-0.020)",
+                "未注尺寸公差按GB/T 1804-m",
+            ],
+            material="45钢",
+            section_labels=["A—A", "B—B"],
+            datum_letters=["A", "B", "C", "D"],
+            keyways=[
+                {"d_mm": 25.0, "b_mm": 8.0, "bottom_h_mm": 21.5, "bottom_tol_mm": 0.2},
+                {"d_mm": 22.0, "b_mm": 6.0, "bottom_h_mm": 18.0, "bottom_tol_mm": 0.2},
+            ],
+        )
+        codes = [it["code"] for it in rep["issues"]]
+        self.assertIn("OUTDATED_GB_STANDARD", codes)
+        self.assertIn("DATUM_SECTION_LETTER_COLLISION", codes)
+        self.assertEqual(codes.count("KEYWAY_SPEC_MISMATCH"), 3)
+
+    def test_vlm_no_key_friendly_and_mocked_flow(self) -> None:
+        import io
+        import json
+        from PIL import Image
+        import gb_image_audit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_p = Path(tmp) / "shot.png"
+            Image.new("RGB", (1400, 1000), (255, 255, 255)).save(img_p)
+
+            with mock.patch.dict(os.environ, {"GB_AUDIT_VLM_API_KEY": "", "OPENAI_API_KEY": ""}):
+                rep_skip = gb_image_audit.run_vlm_image_audit(img_p)
+                self.assertEqual(rep_skip.get("vlm_status"), "skipped_no_api_key")
+
+            fake_resp_payload = {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps({
+                                "material": "45钢",
+                                "section_labels": ["A—A"],
+                                "datum_letters": ["A"],
+                                "texts": ["2-M6-7H ↓18"],
+                                "keyways": [{"d_mm": 22.0, "b_mm": 6.0, "bottom_h_mm": 18.0, "bottom_tol_mm": 0.1}],
+                                "visual_issues": [
+                                    {
+                                        "code": "ROUGHNESS_TEXT_ABOVE_SHELF",
+                                        "severity": "ERROR",
+                                        "message": "Ra 3.2 错标在横线正上方",
+                                        "suggestion": "移至横线正下方",
+                                    }
+                                ],
+                            })
+                        }
+                    }
+                ]
+            }
+
+            class _FakeResp(io.BytesIO):
+                def __enter__(self):
+                    return self
+                def __exit__(self, *args):
+                    return False
+
+            with mock.patch.object(
+                gb_image_audit.urllib.request,
+                "urlopen",
+                return_value=_FakeResp(json.dumps(fake_resp_payload).encode("utf-8")),
+            ):
+                rep_ok = gb_image_audit.run_vlm_image_audit(img_p, api_key="test-key")
+                self.assertEqual(rep_ok.get("vlm_status"), "ok")
+                codes = {it["code"] for it in rep_ok["issues"]}
+                self.assertIn("ROUGHNESS_TEXT_ABOVE_SHELF", codes)
+                self.assertIn("KEYWAY_SPEC_MISMATCH", codes)
+                self.assertIn("DATUM_SECTION_LETTER_COLLISION", codes)
+                self.assertIn("OUTDATED_GB_STANDARD", codes)
 
     def test_bilingual_report_and_overlay(self) -> None:
         import audit_negative_demo

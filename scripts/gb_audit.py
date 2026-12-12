@@ -26,6 +26,7 @@ import math
 import re
 from collections import Counter
 from pathlib import Path
+import sys
 from typing import Any
 
 import ezdxf
@@ -709,6 +710,31 @@ AUDIT_RULE_I18N: dict[str, dict[str, str]] = {
         "zh": "上下偏差顺序错误",
         "en": "Tolerance Order Error",
         "en_detail": "Upper limit deviation must be strictly greater than lower limit deviation.",
+    },
+    "IMAGE_LOW_RESOLUTION": {
+        "zh": "图片分辨率偏低",
+        "en": "Low Image Resolution",
+        "en_detail": "Image resolution is low (<1200 px); inspect zoomed tiles to verify tiny deviation digits.",
+    },
+    "IMAGE_BLURRY_OR_LOW_CONTRAST": {
+        "zh": "图片模糊或对比度低",
+        "en": "Blurry or Low Contrast",
+        "en_detail": "Image appears blurry or low-contrast; recapture evenly lit, sharp orthogonal photo.",
+    },
+    "IMAGE_COLOR_OR_PHOTO_CAST": {
+        "zh": "含彩色或拍照底色",
+        "en": "Color Cast / Photo Background",
+        "en_detail": "Color or photo background detected; prefer monochrome PDF/DXF export for full vector audit.",
+    },
+    "KEYWAY_SPEC_MISMATCH": {
+        "zh": "键槽尺寸或公差不符",
+        "en": "Keyway Spec Mismatch",
+        "en_detail": "Keyway width, bottom height (d - t1), or depth tolerance disagrees with GB/T 1095-2003.",
+    },
+    "RASTER_INPUT_NEEDS_VISUAL_AUDIT": {
+        "zh": "位图转入混合审图",
+        "en": "Raster Hybrid Audit Mode",
+        "en_detail": "Raster/scanned drawing pre-checked; inspect generated tiles via Agent Skill, pass --vlm, or run --check-texts/--check-keyway.",
     },
 }
 
@@ -2392,8 +2418,19 @@ def _check_annotation_ergonomics(
     return issues
 
 
-def audit_pdf(pdf_path: str) -> dict[str, Any]:
-    """对导出的矢量 PDF（支持多页全部页面）执行完整 GB/T 国标审图与碰撞检测，返回结构化报告字典。"""
+def _import_image_audit():
+    if __package__:
+        from . import gb_image_audit
+        return gb_image_audit
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import gb_image_audit
+    return gb_image_audit
+
+
+def audit_pdf(pdf_path: str, tiles_dir: str | Path | None = None) -> dict[str, Any]:
+    """对导出的矢量 PDF（或扫描件 PDF）执行完整 GB/T 国标审图与碰撞检测，返回结构化报告字典。"""
     path = Path(pdf_path).resolve()
     doc = pymupdf.open(str(path))
     if len(doc) == 0:
@@ -2416,6 +2453,9 @@ def audit_pdf(pdf_path: str) -> dict[str, Any]:
             first_w_mm, first_h_mm, first_fmt = w_mm, h_mm, sheet_fmt
 
         spans, segments, white_masks, draw_colors_bad = _extract_pdf_primitives(page, w_mm, h_mm)
+        if page_idx == 0 and len(spans) == 0 and len(segments) <= 15 and len(page.get_images()) > 0:
+            doc.close()
+            return _import_image_audit().audit_image(str(path), tiles_dir=tiles_dir, page_index=0)
         inner_rect = _detect_inner_rect(segments, w_mm, h_mm, fallback_rect)
 
         page_issues: list[dict[str, Any]] = []
@@ -2684,13 +2724,18 @@ def audit_dxf(dxf_path: str) -> dict[str, Any]:
     }
 
 
-def audit_file(file_path: str) -> dict[str, Any]:
+def audit_file(file_path: str, tiles_dir: str | Path | None = None) -> dict[str, Any]:
     ext = Path(file_path).suffix.lower()
     if ext == ".pdf":
-        return audit_pdf(file_path)
+        return audit_pdf(file_path, tiles_dir=tiles_dir)
     if ext in (".dxf",):
         return audit_dxf(file_path)
-    raise ValueError(f"不支持审图的文件格式 '{ext}'，仅支持 .pdf 与 .dxf")
+    img_mod = _import_image_audit()
+    if ext in img_mod.IMAGE_EXTENSIONS:
+        return img_mod.audit_image(file_path, tiles_dir=tiles_dir)
+    raise ValueError(
+        f"不支持的文件格式 '{ext}'；支持 .pdf、.dxf 与常见图纸图片格式 {', '.join(img_mod.IMAGE_EXTENSIONS)}"
+    )
 
 
 def _rects_overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int], pad: int = 2) -> bool:
@@ -2851,26 +2896,100 @@ def _format_report_text(rep: dict[str, Any], lang: str = "zh") -> str:
         else:
             label_zh = info.get("zh", code)
             lines.append(f"  {idx}. [{it['severity']}] {label_zh} ({code}){loc}: {it['message']}")
+    if rep.get("tiles_dir"):
+        cnt = len(rep.get("tiles") or [])
+        if mode == "en":
+            lines.append(f"  -> Generated {cnt} zoomed audit tiles (incl. 90-deg rotated vertical dims): {rep['tiles_dir']}")
+        else:
+            lines.append(f"  -> 已生成 {cnt} 张高清放大审图切片（含90°旋正竖排尺寸）: {rep['tiles_dir']}")
     return "\n".join(lines)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="GB/T 机械工程图 3.0 自动国标审图与碰撞检测")
-    parser.add_argument("files", nargs="+", help="待检查的 .pdf 或 .dxf 文件路径")
+    parser = argparse.ArgumentParser(description="GB/T 机械工程图 3.0 双轨自动审图引擎（矢量 PDF/DXF + 图片/扫描件混合审图）")
+    parser.add_argument("files", nargs="*", help="待检查的 .pdf / .dxf / 图片（.png/.jpg/.webp/.bmp/.tif）文件路径")
     parser.add_argument("--json", action="store_true", help="输出结构化 JSON")
-    parser.add_argument("--annotate-dir", default=None, help="为存在检出项的 PDF 生成带红橙蓝标框的批注 PNG 到指定目录")
+    parser.add_argument("--annotate-dir", default=None, help="为存在检出项的 PDF 生成红橙蓝标框 PNG（若输入为图片且未指定 --tiles-dir，则自动切图到该目录下）")
+    parser.add_argument("--tiles-dir", default=None, help="为图片或扫描 PDF 导出 7 张高清局部放大切片目录")
+    parser.add_argument("--vlm", action="store_true", help="对图片/扫描件启用 OpenAI 兼容多模态 VLM 联合审图（需配置 GB_AUDIT_VLM_API_KEY 或 OPENAI_API_KEY）")
+    parser.add_argument("--vlm-model", default=None, help="可选 VLM 模型名（如 gpt-4o / qwen-vl-max）")
+    parser.add_argument("--vlm-base-url", default=None, help="可选 OpenAI 兼容接口 Base URL")
+    parser.add_argument("--check-texts", nargs="+", default=None, help="对从图片抄录的标注文本列表执行国标语法与 ISO 公差查表校验")
+    parser.add_argument("--material", default=None, help="配合 --check-texts 使用，指定标题栏材料牌号（如 45钢 / HT200）")
+    parser.add_argument("--sections", nargs="+", default=None, help="配合 --check-texts 使用，检查剖切字母（如 A—A B—B）是否与基准冲突")
+    parser.add_argument("--datums", nargs="+", default=None, help="配合 --check-texts 使用，指定图面基准字母（如 A B C）")
+    parser.add_argument("--check-keyway", action="append", default=None, help="按 GB/T 1095-2003 核验键槽，格式如 d=25,b=8,h=21.5,tol=0.2（可多次传入）")
     parser.add_argument("--lang", choices=("zh", "en", "both"), default="zh", help="报告与批注图语言（默认 zh）")
-    parser.add_argument("--strict", action="store_true", help="若任一文件存在 ERROR 则返回非零退出码 1")
+    parser.add_argument("--strict", action="store_true", help="若任一文件或核验项存在 ERROR 则返回非零退出码 1")
     args = parser.parse_args()
 
+    has_check_inputs = any([args.check_texts, args.material, args.sections, args.datums, args.check_keyway])
+    if not args.files and not has_check_inputs:
+        parser.print_help()
+        return 2
+
+    img_mod = _import_image_audit()
     reports = []
     any_error = False
+
+    if has_check_inputs:
+        try:
+            kw_list = [img_mod.parse_keyway_spec_arg(raw) for raw in (args.check_keyway or [])]
+        except ValueError as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 2
+        det_rep = img_mod.audit_extracted_annotations(
+            texts=args.check_texts,
+            material=args.material,
+            keyways=kw_list,
+            section_labels=args.sections,
+            datum_letters=args.datums,
+        )
+        if det_rep["summary"]["errors"] > 0:
+            any_error = True
+        reports.append(det_rep)
+
     for f in args.files:
-        rep = audit_file(f)
+        p = Path(f)
+        if not p.exists():
+            msg = f"File not found: {f}" if args.lang == "en" else f"文件不存在: {f}"
+            print(f"[ERROR] {msg}", file=sys.stderr)
+            return 2
+
+        eff_tiles_dir = args.tiles_dir
+        if eff_tiles_dir is None and args.annotate_dir and p.suffix.lower() in img_mod.IMAGE_EXTENSIONS:
+            eff_tiles_dir = str(Path(args.annotate_dir) / f"{p.stem}_tiles")
+
+        try:
+            if args.vlm and p.suffix.lower() in (*img_mod.IMAGE_EXTENSIONS, ".pdf"):
+                if p.suffix.lower() in img_mod.IMAGE_EXTENSIONS:
+                    rep = img_mod.run_vlm_image_audit(
+                        f,
+                        tiles_dir=eff_tiles_dir,
+                        lang=args.lang,
+                        model=args.vlm_model,
+                        base_url=args.vlm_base_url,
+                    )
+                else:
+                    rep = audit_file(f, tiles_dir=eff_tiles_dir)
+                    if rep.get("file_type") == "scanned_pdf":
+                        rep = img_mod.run_vlm_image_audit(
+                            f,
+                            tiles_dir=eff_tiles_dir,
+                            lang=args.lang,
+                            model=args.vlm_model,
+                            base_url=args.vlm_base_url,
+                        )
+            else:
+                rep = audit_file(f, tiles_dir=eff_tiles_dir)
+        except ValueError as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 2
+
         if rep["summary"]["errors"] > 0:
             any_error = True
         if args.annotate_dir and rep["file_type"] == "pdf" and rep["issues"]:
-            out_png = Path(args.annotate_dir) / (Path(f).stem + "_audit.png")
+            out_png = Path(args.annotate_dir) / (p.stem + "_audit.png")
             rep["audit_png"] = render_audit_overlay(f, rep, str(out_png), lang=args.lang)
         reports.append(rep)
 

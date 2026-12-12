@@ -8,6 +8,12 @@ __version__ = "3.0.0"
 from .dxf_summary import summarize_dxf
 from .dxf_to_dwg import convert_dxf_to_dwg, discover_dwg_converters
 from .gb_audit import AUDIT_RULE_I18N, audit_dxf, audit_file, audit_pdf, format_rule_label, render_audit_overlay
+from .gb_image_audit import (
+    audit_extracted_annotations,
+    audit_image,
+    prepare_image_audit_tiles,
+    run_vlm_image_audit,
+)
 from .gb_drawing_kit import GBDrawingSheet
 from .gb_spatial_cutting import (
     ToolAnglesSpec,
@@ -24,7 +30,9 @@ __all__ = [
     "GBDrawingSheet",
     "ToolAnglesSpec",
     "audit_dxf",
+    "audit_extracted_annotations",
     "audit_file",
+    "audit_image",
     "audit_pdf",
     "build_gear_params",
     "build_oblique_cutter_body",
@@ -35,7 +43,9 @@ __all__ = [
     "lookup_iso_tol",
     "lookup_keyway",
     "lookup_spline",
+    "prepare_image_audit_tiles",
     "render_audit_overlay",
+    "run_vlm_image_audit",
     "summarize_dxf",
     "verify_tool_angles",
 ]
