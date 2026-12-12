@@ -214,12 +214,46 @@ class TestGBDrawingKit(unittest.TestCase):
             src = (SCRIPTS_DIR / fname).read_text(encoding="utf-8")
             codes.update(re.findall(r'_make_issue\(\s*"([A-Z0-9_]+)"', src))
         self.assertGreaterEqual(len(codes), 57)
-        for code in sorted(codes):
+        self.assertGreaterEqual(len(gb_audit.AUDIT_RULE_I18N), 58)
+        for code in sorted(codes | set(gb_audit.AUDIT_RULE_I18N.keys())):
             self.assertIn(code, gb_audit.AUDIT_RULE_I18N, msg=f"缺少双语映射: {code}")
             entry = gb_audit.AUDIT_RULE_I18N[code]
             self.assertTrue(entry.get("zh"), msg=f"{code} 缺少 zh 标签")
             self.assertTrue(entry.get("en"), msg=f"{code} 缺少 en 标签")
             self.assertTrue(entry.get("en_detail"), msg=f"{code} 缺少 en_detail")
+
+    def test_render_image_audit_overlay(self) -> None:
+        from PIL import Image
+        import gb_image_audit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            img_p = tmp_dir / "src.png"
+            out_zh = tmp_dir / "ov_zh.png"
+            out_en = tmp_dir / "ov_en.png"
+            Image.new("RGB", (1024, 724), (255, 255, 255)).save(img_p)
+
+            rep = {
+                "issues": [
+                    {
+                        "code": "KEYWAY_SPEC_MISMATCH",
+                        "severity": "ERROR",
+                        "bbox_norm": [0.35, 0.65, 0.42, 0.78],
+                        "label_suffix": "21.5->21.0",
+                    },
+                    {
+                        "code": "PROJECTION_SYMBOL_ERROR",
+                        "severity": "ERROR",
+                        "bbox_px": [880, 650, 960, 700],
+                    },
+                ]
+            }
+            gb_image_audit.render_image_audit_overlay(img_p, rep, out_zh, lang="zh")
+            gb_image_audit.render_image_audit_overlay(img_p, rep, out_en, lang="en")
+            self.assertTrue(out_zh.is_file() and out_zh.stat().st_size > 2000)
+            self.assertTrue(out_en.is_file() and out_en.stat().st_size > 2000)
+            with Image.open(out_zh) as im_ov:
+                self.assertGreaterEqual(im_ov.width, 1800)
 
     def test_image_audit_and_tiles_generation(self) -> None:
         from PIL import Image

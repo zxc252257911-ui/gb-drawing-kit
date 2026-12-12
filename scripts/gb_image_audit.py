@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 import pymupdf
 
 IMAGE_EXTENSIONS: tuple[str, ...] = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
@@ -383,10 +383,151 @@ def _parse_json_from_llm(raw_text: str) -> dict[str, Any]:
     return json.loads(txt)
 
 
+def render_image_audit_overlay(
+    file_path: str | Path,
+    report: dict[str, Any],
+    out_png_path: str | Path,
+    *,
+    lang: str = "zh",
+    min_width: int = 1800,
+    page_index: int = 0,
+) -> str:
+    """
+    在图片或扫描件 PDF 上绘制红/橙/蓝审图错误框与双语标签（自动升采样保证清晰、智能防截断与防重叠）。
+
+    每条 issue 可提供 `bbox_norm: [x0, y0, x1, y1]`（归一化 0..1，左上角原点）或 `bbox_px: [x0, y0, x1, y1]`，
+    以及可选 `label_suffix`（如 "21.5→21.0"）。
+    """
+    gb_audit = _import_sibling("gb_audit")
+    _gb_common = _import_sibling("_gb_common")
+
+    im, _ = _load_raster_image(file_path, page_index=page_index)
+    orig_w, orig_h = im.size
+    if orig_w < min_width:
+        scale = min(3.0, float(min_width) / float(max(1, orig_w)))
+        resampler = getattr(Image, "Resampling", Image).LANCZOS
+        im = im.resize((max(1, int(round(orig_w * scale))), max(1, int(round(orig_h * scale)))), resampler)
+    else:
+        scale = 1.0
+
+    w_px, h_px = im.size
+    draw = ImageDraw.Draw(im)
+
+    color_map = {
+        "ERROR": (220, 38, 38),
+        "WARN": (234, 88, 12),
+        "INFO": (37, 99, 235),
+    }
+
+    font_size = max(18, int(round(w_px * 0.0115)))
+    try:
+        overlay_fp = _gb_common.find_gb_font_path("overlay")
+        font = ImageFont.truetype(str(overlay_fp), size=font_size) if overlay_fp is not None else ImageFont.load_default()
+    except Exception:
+        font = ImageFont.load_default()
+
+    issues_all = report.get("issues", [])
+    items: list[tuple[int, dict[str, Any], tuple[int, int, int, int]]] = []
+    for idx, it in enumerate(issues_all, start=1):
+        bn = it.get("bbox_norm")
+        bp = it.get("bbox_px")
+        if bn and len(bn) == 4:
+            x0 = max(2, int(round(float(bn[0]) * w_px)))
+            y0 = max(2, int(round(float(bn[1]) * h_px)))
+            x1 = min(w_px - 2, int(round(float(bn[2]) * w_px)))
+            y1 = min(h_px - 2, int(round(float(bn[3]) * h_px)))
+        elif bp and len(bp) == 4:
+            x0 = max(2, int(round(float(bp[0]) * scale)))
+            y0 = max(2, int(round(float(bp[1]) * scale)))
+            x1 = min(w_px - 2, int(round(float(bp[2]) * scale)))
+            y1 = min(h_px - 2, int(round(float(bp[3]) * scale)))
+        else:
+            continue
+        if x1 <= x0:
+            x1 = min(w_px - 2, x0 + 16)
+        if y1 <= y0:
+            y1 = min(h_px - 2, y0 + 16)
+        items.append((idx, it, (x0, y0, x1, y1)))
+
+    issue_boxes = [b for _, _, b in items]
+    placed_pills: list[tuple[int, int, int, int]] = []
+    pad_x, pad_y = 8, 4
+
+    for idx, it, box in items:
+        x0, y0, x1, y1 = box
+        col = color_map.get(str(it.get("severity", "WARN")).upper(), (220, 38, 38))
+        draw.rectangle([x0, y0, x1, y1], outline=col, width=3)
+
+        base_lbl = gb_audit.format_rule_label(str(it.get("code", "")), lang=lang)
+        suffix = str(it.get("label_suffix") or "").strip()
+        tag = f"#{idx} {base_lbl}" + (f" ({suffix})" if suffix else "")
+        tb = draw.textbbox((0, 0), tag, font=font)
+        tw = max(1, tb[2] - tb[0])
+        th = max(1, tb[3] - tb[1])
+        pw = tw + pad_x * 2
+        ph = th + pad_y * 2
+        step_y = ph + 6
+
+        candidates: list[tuple[int, int]] = [
+            (x0, y0 - ph - 3),
+            (x0, y1 + 3),
+            (x1 + 8, y0),
+            (x0 - pw - 8, y0),
+            (x1 + 8, y0 - step_y),
+            (x1 + 8, y0 + step_y),
+            (x0 - pw - 8, y0 - step_y),
+            (x0 - pw - 8, y0 + step_y),
+            (x0, y0 - ph - 3 - step_y),
+            (x0, y1 + 3 + step_y),
+            (x0, y0 - ph - 3 - 2 * step_y),
+            (x0, y1 + 3 + 2 * step_y),
+        ]
+
+        chosen: tuple[int, int, int, int] | None = None
+        fallback_non_pill: tuple[int, int, int, int] | None = None
+        for cx, cy in candidates:
+            px0 = max(4, min(w_px - pw - 4, cx))
+            py0 = max(4, min(h_px - ph - 4, cy))
+            rect = (px0, py0, px0 + pw, py0 + ph)
+            if any(gb_audit._rects_overlap(rect, p, pad=3) for p in placed_pills):
+                continue
+            if fallback_non_pill is None:
+                fallback_non_pill = rect
+            if not any(gb_audit._rects_overlap(rect, ib, pad=2) for ib in issue_boxes if ib != box):
+                chosen = rect
+                break
+
+        if chosen is None:
+            chosen = fallback_non_pill or (
+                max(4, min(w_px - pw - 4, x0)),
+                max(4, min(h_px - ph - 4, y0 - ph - 3)),
+                max(4, min(w_px - pw - 4, x0)) + pw,
+                max(4, min(h_px - ph - 4, y0 - ph - 3)) + ph,
+            )
+
+        placed_pills.append(chosen)
+        px0, py0, px1, py1 = chosen
+        if px0 > x1 + 4 or py0 > y1 + 4 or py1 < y0 - 4 or px1 < x0 - 4:
+            ax = min(max(int(0.5 * (px0 + px1)), x0), x1)
+            ay = min(max(int(0.5 * (py0 + py1)), y0), y1)
+            bx = min(max(ax, px0), px1)
+            by = min(max(ay, py0), py1)
+            draw.line([(ax, ay), (bx, by)], fill=col, width=2)
+
+        draw.rectangle([px0, py0, px1, py1], fill=col)
+        draw.text((px0 + pad_x - tb[0], py0 + pad_y - tb[1]), tag, fill=(255, 255, 255), font=font)
+
+    out = Path(out_png_path).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    im.save(str(out), format="PNG")
+    return str(out)
+
+
 def run_vlm_image_audit(
     file_path: str | Path,
     *,
     tiles_dir: str | Path | None = None,
+    overlay_out: str | Path | None = None,
     lang: str = "zh",
     model: str | None = None,
     base_url: str | None = None,
@@ -444,8 +585,8 @@ def run_vlm_image_audit(
                     '  "texts": ["抄录图上所有尺寸公差文本如 Φ25g6(-0.007/-0.020)、2-M6-7H ↓18、全部技术要求语句"],\n'
                     '  "keyways": [{"d_mm": 25, "b_mm": 8, "bottom_h_mm": 21.5, "bottom_tol_mm": 0.2}],\n'
                     '  "visual_issues": [\n'
-                    '    {"code": "ROUGHNESS_TEXT_ABOVE_SHELF|TEXT_LINE_COLLISION|ROUGHNESS_SYMBOL_INVERTED|DIM_SYNTAX_ERROR|OUTDATED_GB_STANDARD", '
-                    '"severity": "ERROR|WARN", "message": "具体问题与位置描述", "suggestion": "改法"}\n'
+                    '    {"code": "ROUGHNESS_TEXT_ABOVE_SHELF|TEXT_LINE_COLLISION|ROUGHNESS_SYMBOL_INVERTED|PROJECTION_SYMBOL_ERROR|DIM_SYNTAX_ERROR|OUTDATED_GB_STANDARD", '
+                    '"severity": "ERROR|WARN", "bbox_norm": [0.1, 0.2, 0.3, 0.25], "message": "具体问题与位置描述", "suggestion": "改法"}\n'
                     "  ]\n"
                     "}\n"
                     "特别重点检查：1) 粗糙度Ra数值是否错写到横线正上方；2) 第一角投影特征符号是否画反(应左小右大圆台)；"
@@ -506,13 +647,16 @@ def run_vlm_image_audit(
         sev = str(vi.get("severity") or "WARN").upper()
         if sev not in ("ERROR", "WARN", "INFO"):
             sev = "WARN"
-        merged_issues.append(_make_issue(
+        item = _make_issue(
             code,
             sev,
             "visual_vlm",
             str(vi.get("message") or ""),
             suggestion=str(vi.get("suggestion") or ""),
-        ))
+        )
+        if vi.get("bbox_norm"):
+            item["bbox_norm"] = vi["bbox_norm"]
+        merged_issues.append(item)
 
     base_report["vlm_status"] = "ok"
     base_report["vlm_model"] = eff_model
@@ -521,4 +665,6 @@ def run_vlm_image_audit(
     base_report["summary"]["warnings"] = sum(1 for it in merged_issues if it["severity"] == "WARN")
     base_report["summary"]["infos"] = sum(1 for it in merged_issues if it["severity"] == "INFO")
     base_report["summary"]["passed"] = base_report["summary"]["errors"] == 0
+    if overlay_out and any(it.get("bbox_norm") or it.get("bbox_px") for it in merged_issues):
+        base_report["audit_png"] = render_image_audit_overlay(file_path, base_report, overlay_out, lang=lang)
     return base_report

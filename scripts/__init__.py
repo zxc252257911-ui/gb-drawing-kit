@@ -12,6 +12,7 @@ from .gb_image_audit import (
     audit_extracted_annotations,
     audit_image,
     prepare_image_audit_tiles,
+    render_image_audit_overlay,
     run_vlm_image_audit,
 )
 from .gb_drawing_kit import GBDrawingSheet
@@ -45,6 +46,7 @@ __all__ = [
     "lookup_spline",
     "prepare_image_audit_tiles",
     "render_audit_overlay",
+    "render_image_audit_overlay",
     "run_vlm_image_audit",
     "summarize_dxf",
     "verify_tool_angles",

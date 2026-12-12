@@ -8,12 +8,12 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-57-orange)
+![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-58-orange)
 ![Agent Skill](https://img.shields.io/badge/AI%20Agent%20Skill-Ready-purple)
 
 </div>
 
-Drop any engineering drawing **PDF or DXF** exported from **SolidWorks, AutoCAD, CAXA, ZWCAD, Creo, or FreeCAD** into `gb-audit` to detect **57 categories of Chinese GB/T standard violations and layout collisions**—complete with non-overlapping bilingual visual overlay PNGs. For **photos, CAD screenshots, and scanned PDFs**, `gb-audit` automatically runs image quality pre-checks, exports 7 zoomed tiles (including a 90°-rotated strip for vertical tolerances), and verifies extracted specs deterministically via Agent Skill or optional `--vlm`. Also ships a pure-Python 1:1 parametric vector drawing & layered DXF/DWG engine.
+Drop any engineering drawing **PDF or DXF** exported from **SolidWorks, AutoCAD, CAXA, ZWCAD, Creo, or FreeCAD** into `gb-audit` to detect **58 categories of Chinese GB/T standard violations and layout collisions**—complete with non-overlapping bilingual visual overlay PNGs. For **photos, CAD screenshots, and scanned PDFs**, `gb-audit` automatically runs image quality pre-checks, exports 7 zoomed tiles (including a 90°-rotated strip for vertical tolerances), verifies extracted specs deterministically, and draws visual red/orange/blue error boxes directly on the raster drawing via `--issues-json`/`--overlay-out` or optional `--vlm`. Also ships a pure-Python 1:1 parametric vector drawing & layered DXF/DWG engine.
 
 ---
 
@@ -102,10 +102,10 @@ python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 
 ---
 
-## Complete List of 57 Audit Rules
+## Complete List of 58 Audit Rules
 
 <details>
-<summary>Expand all 57 rule codes (<code>--lang zh | en | both</code>)</summary>
+<summary>Expand all 58 rule codes (<code>--lang zh | en | both</code>)</summary>
 
 | # | Code | English (`en`) | Chinese (`zh`) |
 | :---: | :--- | :--- | :--- |
@@ -166,6 +166,7 @@ python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 | 55 | `IMAGE_COLOR_OR_PHOTO_CAST` | Color Cast / Photo Background | 含彩色或拍照底色 |
 | 56 | `KEYWAY_SPEC_MISMATCH` | Keyway Spec Mismatch | 键槽尺寸或公差不符 |
 | 57 | `RASTER_INPUT_NEEDS_VISUAL_AUDIT` | Raster Hybrid Audit Mode | 位图转入混合审图 |
+| 58 | `PROJECTION_SYMBOL_ERROR` | Wrong Projection Symbol | 投影符号方向错误 |
 
 </details>
 

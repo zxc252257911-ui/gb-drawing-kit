@@ -28,7 +28,7 @@ description: "GB/T 机械工程图 3.0 套件（轴/齿轮/蜗轮蜗杆/花键/�
 | `gb_tables.py` | 齿轮/链轮/棘轮/系列表/明细栏/序号 | `build_gear_params`（支持 `bevel`/`spur`/`helical`/`worm`/`worm_wheel`/`sprocket`/`ratchet`）, `draw_gear_param_table`, `draw_generic_table`, `draw_hole_table`, `draw_parts_list`, `add_part_number`, `draw_part_numbers`, `add_group_part_numbers` |
 | `gb_templates.py` | 轴类/传动件/标准件全模板 | `lookup_iso_tol`（`GB/T 1800.2-2020` 精确查表）, `lookup_keyway`, `lookup_spline`, `draw_stepped_shaft`, `draw_blind_threaded_hole_section`, `add_threaded_hole_callout`, `draw_keyway_section_view`, `draw_hub_keyway_view`, `draw_undercut_detail_view`, `draw_bolt_circle`, `draw_spur_gear_section`, `draw_bevel_gear_section`, `draw_worm_wheel_section`, `draw_spline_shaft_views`, `draw_spline_hub_views`, `draw_hex_bolt`, `draw_hex_nut`, `draw_flat_key`, `draw_rolling_bearing`, `draw_felt_seal`, `draw_slotted_screw`, `draw_socket_head_screw`, `draw_set_screw`, `draw_helical_spring`, `draw_spring_washer`, `draw_retaining_ring`, `draw_round_nut_and_washer`, `draw_woodruff_key` |
 | `gb_audit.py` | 国标 + 字形 + 语义闭环审图（支持 `--lang zh\|en\|both`、`--tiles-dir`、`--vlm`） | `audit_pdf`, `audit_dxf`, `audit_file`, `render_audit_overlay`, `format_rule_label` |
-| `gb_image_audit.py` | 照片/CAD 截图/扫描 PDF 切图预检与确定性标注核验 | `audit_image`, `prepare_image_audit_tiles`, `audit_extracted_annotations`, `run_vlm_image_audit` |
+| `gb_image_audit.py` | 照片/CAD 截图/扫描 PDF 切图预检、确定性核验与红橙蓝批注图渲染 | `audit_image`, `prepare_image_audit_tiles`, `audit_extracted_annotations`, `render_image_audit_overlay`, `run_vlm_image_audit` |
 | `dxf_summary.py` | DXF 视图聚类与几何摘要 | `summarize_dxf` |
 | `dxf_to_dwg.py` | 无头 DXF→DWG 转换桥接 | `discover_dwg_converters`, `convert_dxf_to_dwg` |
 | `gb_spatial_cutting.py` | 空间正交平面斜切三维建模 | `ToolAnglesSpec`, `build_oblique_cutter_body`, `verify_tool_angles`, `export_polyhedron_step` |
@@ -59,7 +59,10 @@ description: "GB/T 机械工程图 3.0 套件（轴/齿轮/蜗轮蜗杆/花键/�
      ```powershell
      python -X utf8 scripts/gb_audit.py --check-texts "<文本1>" "<文本2>" --material "45钢" --sections A—A B—B --datums A B --check-keyway "d=25,b=8,h=21.5,tol=0.2" --lang zh
      ```
-   - 汇总切片视觉检出项与 Python 确定性核验结果，输出分级整改报告并清理临时切片目录。
+   - **必出红橙蓝框错误标注图**：将所有视觉检出项与确定性核验项的归一化坐标 `bbox_norm`（含 `code`、`severity`、`label_suffix`）写入临时 JSON，调用 `--issues-json` + `--overlay-out` 生成高亮错误批注图并经图像查看复核框位无误后一并交付给用户（用完清理临时切片与 JSON）：
+     ```powershell
+     python -X utf8 scripts/gb_audit.py "<输入图片>" --issues-json "<issues.json>" --overlay-out "<输出_audit.png>" --lang zh
+     ```
 
 ---
 

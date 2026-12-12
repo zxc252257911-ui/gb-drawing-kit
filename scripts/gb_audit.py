@@ -736,6 +736,11 @@ AUDIT_RULE_I18N: dict[str, dict[str, str]] = {
         "en": "Raster Hybrid Audit Mode",
         "en_detail": "Raster/scanned drawing pre-checked; inspect generated tiles via Agent Skill, pass --vlm, or run --check-texts/--check-keyway.",
     },
+    "PROJECTION_SYMBOL_ERROR": {
+        "zh": "投影符号方向错误",
+        "en": "Wrong Projection Symbol",
+        "en_detail": "GB/T requires first-angle projection symbol (smaller end on left of frustum, concentric circles on right).",
+    },
 }
 
 
@@ -2919,6 +2924,8 @@ def main() -> int:
     parser.add_argument("--sections", nargs="+", default=None, help="配合 --check-texts 使用，检查剖切字母（如 A—A B—B）是否与基准冲突")
     parser.add_argument("--datums", nargs="+", default=None, help="配合 --check-texts 使用，指定图面基准字母（如 A B C）")
     parser.add_argument("--check-keyway", action="append", default=None, help="按 GB/T 1095-2003 核验键槽，格式如 d=25,b=8,h=21.5,tol=0.2（可多次传入）")
+    parser.add_argument("--issues-json", default=None, help="为图片/扫描件传入含 bbox_norm 或 bbox_px 坐标的审图 JSON，叠加绘制红橙蓝错误标注图")
+    parser.add_argument("--overlay-out", default=None, help="位图/扫描件红橙蓝错误标注图输出 PNG 路径")
     parser.add_argument("--lang", choices=("zh", "en", "both"), default="zh", help="报告与批注图语言（默认 zh）")
     parser.add_argument("--strict", action="store_true", help="若任一文件或核验项存在 ERROR 则返回非零退出码 1")
     args = parser.parse_args()
@@ -2927,6 +2934,29 @@ def main() -> int:
     if not args.files and not has_check_inputs:
         parser.print_help()
         return 2
+
+    external_issues: list[dict[str, Any]] = []
+    if args.issues_json:
+        ij_path = Path(args.issues_json)
+        if not ij_path.is_file():
+            print(f"[ERROR] 指定的 JSON 不存在: {args.issues_json}", file=sys.stderr)
+            return 2
+        raw_payload = json.loads(ij_path.read_text(encoding="utf-8"))
+        raw_list = raw_payload.get("issues", []) if isinstance(raw_payload, dict) else raw_payload
+        for item in raw_list:
+            if isinstance(item, dict):
+                base = _make_issue(
+                    str(item.get("code") or "DIM_SYNTAX_ERROR"),
+                    str(item.get("severity") or "WARN").upper(),
+                    str(item.get("category") or "visual"),
+                    str(item.get("message") or ""),
+                    bbox_mm=item.get("bbox_mm"),
+                    suggestion=str(item.get("suggestion") or ""),
+                )
+                for extra_k in ("bbox_norm", "bbox_px", "label_suffix", "page"):
+                    if extra_k in item:
+                        base[extra_k] = item[extra_k]
+                external_issues.append(base)
 
     img_mod = _import_image_audit()
     reports = []
@@ -2986,11 +3016,34 @@ def main() -> int:
             print(f"[ERROR] {exc}", file=sys.stderr)
             return 2
 
+        if external_issues and rep.get("file_type") in ("image", "scanned_pdf"):
+            merged = [
+                it for it in rep["issues"]
+                if it["code"] != "RASTER_INPUT_NEEDS_VISUAL_AUDIT"
+            ]
+            merged.extend(external_issues)
+            rep["issues"] = merged
+            rep["summary"]["errors"] = sum(1 for it in merged if it["severity"] == "ERROR")
+            rep["summary"]["warnings"] = sum(1 for it in merged if it["severity"] == "WARN")
+            rep["summary"]["infos"] = sum(1 for it in merged if it["severity"] == "INFO")
+            rep["summary"]["passed"] = rep["summary"]["errors"] == 0
+
         if rep["summary"]["errors"] > 0:
             any_error = True
-        if args.annotate_dir and rep["file_type"] == "pdf" and rep["issues"]:
-            out_png = Path(args.annotate_dir) / (p.stem + "_audit.png")
-            rep["audit_png"] = render_audit_overlay(f, rep, str(out_png), lang=args.lang)
+
+        out_overlay_target = args.overlay_out
+        if not out_overlay_target and args.annotate_dir:
+            out_overlay_target = str(Path(args.annotate_dir) / (p.stem + "_audit.png"))
+
+        if out_overlay_target and rep["issues"]:
+            if rep["file_type"] == "pdf":
+                rep["audit_png"] = render_audit_overlay(f, rep, out_overlay_target, lang=args.lang)
+            elif rep["file_type"] in ("image", "scanned_pdf") and any(
+                it.get("bbox_norm") or it.get("bbox_px") for it in rep["issues"]
+            ):
+                rep["audit_png"] = img_mod.render_image_audit_overlay(
+                    f, rep, out_overlay_target, lang=args.lang
+                )
         reports.append(rep)
 
     if args.json:
