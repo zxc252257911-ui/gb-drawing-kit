@@ -88,7 +88,7 @@ def check_environment() -> dict[str, Any]:
             "请改用 .DXF 底图、尺寸参数说明或三视图截图/PDF 走跨平台离线出图与审图。"
         )
     elif not pywin32_installed:
-        remediation = "缺少 pywin32 依赖：请先运行 pip install pywin32，然后重试读取 .SLDPRT。"
+        remediation = "缺少 pywin32 依赖：请先运行 python -m pip install pywin32，然后重试读取 .SLDPRT。"
     elif not sw_registered:
         remediation = (
             "本机注册表未检测到 SolidWorks (SldWorks.Application)；"
@@ -904,8 +904,8 @@ def _analyze_feature_alerts(
                 "note": "窄圆柱槽（疑似退刀槽/卡簧槽/越程槽），阶梯段合并时切勿忽略，建议配局部放大图",
             })
 
-    # 2. 扫描未压缩特征中的螺旋/扫描/放样/键槽等复杂特征
-    helical_kw = ("helix", "spiral", "sweep", "swept", "thread", "gear", "worm", "spline", "螺旋", "扫描", "蜗杆", "齿轮", "花键", "螺纹")
+    # 2. 扫描未压缩特征中的强螺旋/自由曲面/键槽等复杂特征（普通螺纹按国标简化画法，齿轮/花键已有专用参数模板，不强推 STEP）
+    helical_kw = ("helix", "spiral", "worm", "螺旋", "蜗杆")
     loft_kw = ("loft", "boundary", "surface", "freeform", "放样", "边界曲面")
     keyway_kw = ("keyway", "slot", "键槽", "腰槽", "槽口")
 
@@ -922,12 +922,14 @@ def _analyze_feature_alerts(
 
         cat = None
         if any(k in combined for k in helical_kw):
-            cat = "helical_or_swept"
+            cat = "helical_or_worm"
             has_helical = True
         elif any(k in combined for k in loft_kw):
             cat = "loft_or_freeform"
             has_loft = True
-        elif any(k in combined for k in keyway_kw) or ("cut" in ftype.lower() and ("键" in fname or "槽" in fname or "key" in fname.lower())):
+        elif any(k in combined for k in keyway_kw) or (
+            "cut" in ftype.lower() and "花键" not in fname and ("键" in fname or "槽" in fname or "key" in fname.lower())
+        ):
             cat = "keyway_or_slot_cut"
             has_keyway = True
 
@@ -939,12 +941,18 @@ def _analyze_feature_alerts(
                 "parent": feat.get("parent"),
             })
 
-    requires_hlr = bool(complex_features or narrow_grooves)
+    optional_hlr = bool(has_helical or has_loft)
     warnings: list[str] = []
     if has_helical:
-        warnings.append("检测到螺旋/扫描/齿形特征：严禁将蜗杆或齿轮简化为光圆柱矩形块，必须导出 STEP 并用 step_read_part.py 生成 HLR 真实齿廓底图及参数表。")
+        warnings.append(
+            "检测到强螺旋/蜗杆特征：请结合尺寸、预览图与 gb_tables 参数表或梯形齿槽参数精细绘制，"
+            "切勿退化为光圆柱矩形块；若环境已具备 Python 3.10~3.12 OCP，也可选配 --export-step 接力 step_read_part.py 生成 HLR 真实齿廓底图（或从 SW 导出 DXF 叠标）。"
+        )
     if has_loft:
-        warnings.append("检测到放样/曲面特征：建议导出 STEP 并用 step_read_part.py 生成 HLR 真实投影底图。")
+        warnings.append(
+            "检测到放样/自由曲面特征：可结合多视角预览图与参数精细绘制；"
+            "若环境已具备 Python 3.10~3.12 OCP，也可选配 --export-step 接力 step_read_part.py 生成 HLR 投影底图（或从 SW 导出 DXF 叠标）。"
+        )
     if has_keyway:
         warnings.append("检测到平键槽/槽口特征：主视图须呈现真实键槽投影并标注轴向长度与定位，移出断面须在主视图配对剖切符号。")
     if narrow_grooves:
@@ -952,8 +960,12 @@ def _analyze_feature_alerts(
         warnings.append(f"检测到 {len(narrow_grooves)} 处窄圆柱槽（{desc}）：阶梯合并时切勿过滤丢失，建议配置局部放大图。")
 
     return {
-        "requires_hlr_underlay": requires_hlr,
-        "recommended_pipeline": "export_step_then_hlr_underlay" if requires_hlr else "parametric_or_hlr",
+        "optional_hlr_recommended": optional_hlr,
+        "requires_hlr_underlay": False,
+        "recommended_pipeline": (
+            "sw_parametric_direct_or_optional_hlr" if optional_hlr else "sw_parametric_direct"
+        ),
+        "hlr_optional_fallback": "默认直接基于 SW 提取尺寸、B-Rep 与预览图离线出图；仅在需精确复杂轮廓底图时可选导出 STEP（需 OCP）或 DXF。",
         "narrow_grooves": narrow_grooves,
         "complex_features": complex_features,
         "warnings": warnings,
@@ -1066,11 +1078,27 @@ def export_preview_views(
     width: int = 1280,
     height: int = 900,
     sw: Any = None,
+    restore_view: bool = True,
 ) -> list[dict[str, str]]:
-    """导出多视角 PNG/BMP 预览图（供视觉辅助理解零件构型）。"""
+    """导出多视角 PNG/BMP 预览图（供视觉辅助理解零件构型，结束后安全复原原始视口）。"""
     out_dir = Path(preview_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     _activate_document_for_capture(sw, model)
+
+    active_view = None
+    saved_view_state: tuple[Any, Any, Any] | None = None
+    if restore_view:
+        try:
+            active_view = get_com_member(model, "ActiveView", default=None)
+            if active_view is not None:
+                ori = get_com_member(active_view, "Orientation3", default=None)
+                trans = get_com_member(active_view, "Translation3", default=None)
+                scale2 = get_com_member(active_view, "Scale2", default=None)
+                if ori is not None or trans is not None or scale2 is not None:
+                    saved_view_state = (ori, trans, scale2)
+        except Exception:
+            active_view = None
+            saved_view_state = None
 
     try:
         from PIL import Image  # type: ignore[import-not-found]
@@ -1078,38 +1106,52 @@ def export_preview_views(
         Image = None
 
     exported: list[dict[str, str]] = []
-    for raw_view in views:
-        view_key = str(raw_view).strip().lower()
-        if not view_key:
-            continue
-        view_id = STANDARD_VIEWS.get(view_key)
-        if view_id is not None:
-            model.ShowNamedView2("", view_id)
-        else:
-            model.ShowNamedView2(str(raw_view), -1)
+    try:
+        for raw_view in views:
+            view_key = str(raw_view).strip().lower()
+            if not view_key:
+                continue
+            view_id = STANDARD_VIEWS.get(view_key)
+            if view_id is not None:
+                model.ShowNamedView2("", view_id)
+            else:
+                model.ShowNamedView2(str(raw_view), -1)
 
-        get_com_member(model, "ViewZoomtofit2", default=None)
-        get_com_member(model, "GraphicsRedraw2", default=None)
-        get_com_member(model, "ClearSelection2", True, default=None)
+            get_com_member(model, "ViewZoomtofit2", default=None)
+            get_com_member(model, "GraphicsRedraw2", default=None)
+            get_com_member(model, "ClearSelection2", True, default=None)
 
-        bmp_path = out_dir / f"preview_{view_key}.bmp"
-        ok = bool(model.SaveBMP(str(bmp_path), int(width), int(height)))
-        if not ok or not bmp_path.is_file():
-            raise RuntimeError(f"SaveBMP 导出预览图失败: view={view_key}, path={bmp_path}")
+            bmp_path = out_dir / f"preview_{view_key}.bmp"
+            ok = bool(model.SaveBMP(str(bmp_path), int(width), int(height)))
+            if not ok or not bmp_path.is_file():
+                raise RuntimeError(f"SaveBMP 导出预览图失败: view={view_key}, path={bmp_path}")
 
-        final_path = bmp_path
-        if Image is not None:
-            png_path = out_dir / f"preview_{view_key}.png"
-            with Image.open(bmp_path) as img:
-                img.save(png_path, format="PNG")
+            final_path = bmp_path
+            if Image is not None:
+                png_path = out_dir / f"preview_{view_key}.png"
+                with Image.open(bmp_path) as img:
+                    img.save(png_path, format="PNG")
+                try:
+                    bmp_path.unlink()
+                except OSError:
+                    pass
+                final_path = png_path
+
+            exported.append({"view": view_key, "path": str(final_path)})
+        return exported
+    finally:
+        if restore_view and active_view is not None and saved_view_state is not None:
+            ori, trans, scale2 = saved_view_state
             try:
-                bmp_path.unlink()
-            except OSError:
+                if ori is not None:
+                    active_view.Orientation3 = ori
+                if trans is not None:
+                    active_view.Translation3 = trans
+                if scale2 is not None:
+                    active_view.Scale2 = scale2
+                get_com_member(model, "GraphicsRedraw2", default=None)
+            except Exception:
                 pass
-            final_path = png_path
-
-        exported.append({"view": view_key, "path": str(final_path)})
-    return exported
 
 
 def export_step_readonly(model: Any, step_path: str | Path) -> str:

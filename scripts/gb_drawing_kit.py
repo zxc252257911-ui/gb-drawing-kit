@@ -4038,7 +4038,7 @@ class GBDrawingSheet:
 
 
 def _bind_sheet_facades() -> None:
-    """将 gb_tables / gb_templates 的表格与模板函数批量挂载为 GBDrawingSheet 门面方法。"""
+    """将 gb_tables / gb_templates 的表格、模板与查表函数批量挂载为 GBDrawingSheet 门面方法。"""
     import importlib
 
     facade_groups = (
@@ -4094,6 +4094,26 @@ def _bind_sheet_facades() -> None:
                 return _method
 
             setattr(GBDrawingSheet, fn_name, _make_method(mod_name, fn_name))
+
+    static_facade_groups = (
+        ("gb_templates", ("lookup_keyway", "lookup_spline", "lookup_bearing")),
+        ("gb_tables", ("build_gear_params",)),
+    )
+    for mod_name, fn_names in static_facade_groups:
+        for fn_name in fn_names:
+            def _make_static(m_name: str, f_name: str):
+                def _static_fn(*args, **kwargs):
+                    mod = (
+                        importlib.import_module(f".{m_name}", __package__)
+                        if __package__
+                        else importlib.import_module(m_name)
+                    )
+                    return getattr(mod, f_name)(*args, **kwargs)
+                _static_fn.__name__ = f_name
+                _static_fn.__qualname__ = f"GBDrawingSheet.{f_name}"
+                return staticmethod(_static_fn)
+
+            setattr(GBDrawingSheet, fn_name, _make_static(mod_name, fn_name))
 
 
 _bind_sheet_facades()

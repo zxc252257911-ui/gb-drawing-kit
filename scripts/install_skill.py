@@ -25,10 +25,6 @@ _CORE_TOP_FILES = (
 )
 _CORE_DIRS = ("references", "scripts", "examples", "tests")
 _IGNORED_REL_FILES: set[Path] = set()
-_ALWAYS_INCLUDE_REL_FILES = {
-    Path("scripts/install_skill.py"),
-    Path("scripts/step_read_part.py"),
-}
 _IGNORE_NAMES = {
     ".git",
     "__pycache__",
@@ -129,12 +125,12 @@ def discover_skill_targets(
 
 
 def _collect_tracked_files(source_dir: Path) -> set[Path] | None:
-    """若 source_dir 为 Git 仓库且 git 可用，返回已跟踪文件集合以跳过未提交草稿。"""
+    """若 source_dir 为 Git 仓库且 git 可用，返回已跟踪及未忽略文件集合（跳过构建缓存与临时产物）。"""
     if not (source_dir / ".git").exists():
         return None
     try:
         proc = subprocess.run(
-            ["git", "ls-files", "-z"],
+            ["git", "ls-files", "-co", "--exclude-standard", "-z"],
             cwd=str(source_dir),
             capture_output=True,
             timeout=10,
@@ -161,16 +157,15 @@ def _should_skip_rel(rel_path: Path, tracked_files: set[Path] | None) -> bool:
             return True
     if rel_path.suffix.lower() in {".pyc", ".pyo"}:
         return True
-    if tracked_files is not None and rel_path not in _ALWAYS_INCLUDE_REL_FILES:
+    if tracked_files is not None:
         return rel_path not in tracked_files
     return False
 
 
 def _validate_source_dir(source_dir: Path) -> None:
-    if not (source_dir / "SKILL.md").is_file():
-        raise FileNotFoundError(f"源目录缺少 SKILL.md: {source_dir}")
-    if not (source_dir / "scripts" / "sw_read_part.py").is_file():
-        raise FileNotFoundError(f"源目录缺少 scripts/sw_read_part.py: {source_dir}")
+    for rel in ("SKILL.md", "scripts/gb_drawing_kit.py", "scripts/gb_audit.py"):
+        if not (source_dir / rel).is_file():
+            raise FileNotFoundError(f"源目录缺少核心文件 {rel}: {source_dir}")
 
 
 def install_skill_to_target(
@@ -234,7 +229,11 @@ def install_skill_to_target(
         dst_file.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_file, dst_file)
 
-    verified = (dst / "SKILL.md").is_file() and (dst / "scripts" / "sw_read_part.py").is_file()
+    verified = (
+        (dst / "SKILL.md").is_file()
+        and (dst / "scripts" / "gb_drawing_kit.py").is_file()
+        and (dst / "scripts" / "gb_audit.py").is_file()
+    )
     if not verified:
         raise RuntimeError(f"安装后校验失败，关键文件缺失: {dst}")
 
@@ -348,17 +347,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         selected_parents.append(("custom", str(Path(args.custom_dir).expanduser())))
 
     results: list[dict[str, Any]] = []
-    pip_target_dir: Path = source_dir
     for key, parent in selected_parents:
         res = install_skill_to_target(source_dir, parent, dry_run=args.dry_run)
         res["target_key"] = key
         results.append(res)
-        if key == "doubao" and res["status"] in {"installed", "already_in_place"}:
-            pip_target_dir = Path(res["target_dir"])
 
     pip_res = None
     if args.install_deps and not args.dry_run:
-        pip_res = _run_pip_editable_install(pip_target_dir)
+        pip_res = _run_pip_editable_install(source_dir)
         py_env = check_python_environment()
 
     payload = {

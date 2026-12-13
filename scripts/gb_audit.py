@@ -1887,9 +1887,9 @@ def _check_section_island_connectivity(
     检测全剖/旋转剖视图中同一零件被通孔或内腔割断、因漏画孔口端面可见粗实线导致的孤立悬空剖面岛（GB/T 4458.1）。
     直接对作图区内的实体粗实线做连通分量分解，再统计各连通分量内部的剖面线，避免小剖面块被距离聚类合并。
     """
-    # 装配图（含明细栏/零件序号关键词）通常存在多件相邻剖面，不按单一零件连通判错
-    all_texts = " ".join(sp.get("stripped", "") for sp in spans)
-    if any(kw in all_texts for kw in ("明细栏", "序号", "代号", "件数")):
+    # 装配图（存在独立“明细栏”标题，或同时存在独立表头“序号”与“名称”）通常存在多件相邻剖面，不按单一零件连通判错
+    stripped_set = {sp.get("stripped", "").strip() for sp in spans}
+    if "明细栏" in stripped_set or ("序号" in stripped_set and "名称" in stripped_set):
         return []
 
     ir = inner_rect or (10.0, 5.0, w_mm - 5.0, h_mm - 5.0)

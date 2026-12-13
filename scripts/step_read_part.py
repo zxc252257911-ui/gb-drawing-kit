@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
-import importlib.util
 import json
 import math
 import os
@@ -32,7 +31,8 @@ except ImportError:
 
 
 _DEFAULT_FALLBACK_OPTIONS: tuple[str, ...] = (
-    "安装可选依赖: pip install \"cadquery-ocp>=7.7.2,<7.9.4\"（建议在 Python 3.11/3.12 虚拟环境中安装）",
+    "若已配置可选依赖 [step]（cadquery-ocp，支持 Python 3.10~3.12），可直接执行 python -m pip install -e \".[step]\" 或通过 GB_STEP_PYTHON 指定已就绪解释器",
+    "若输入为 SolidWorks 原生文件 (.SLDPRT/.SLDASM)，请直接走 sw_read_part.py + gb_templates/gb_tables 离线出图，无需强制经过 STEP/OCP",
     "若已导出或持有 .DXF 底图，可直接走 GBDrawingSheet.draw_dxf_underlay 叠加国标标注出图",
     "提供零件关键尺寸/公差/材质文字参数，使用 gb_templates / gb_tables 参数化模板出图",
 )
@@ -93,6 +93,115 @@ def _get_dist_version(dist_name: str) -> str | None:
         return None
 
 
+def _python_supports_ocp(version_info: Sequence[int] | None = None) -> bool:
+    """判断指定 Python 主次版本是否在 cadquery-ocp 兼容范围内 (3.10 ~ 3.12)。"""
+    ver = tuple(version_info if version_info is not None else sys.version_info)
+    return (3, 10) <= (int(ver[0]), int(ver[1])) <= (3, 12)
+
+
+def _site_packages_has_ocp(site_dir: Path) -> bool:
+    """检查 site-packages 中是否存在 OCP 包目录或单文件扩展模块 (OCP*.pyd / OCP*.so)。"""
+    if not site_dir.is_dir():
+        return False
+    ocp_dir = site_dir / "OCP"
+    if ocp_dir.is_dir() and (ocp_dir / "__init__.py").is_file():
+        return True
+    for pat in ("OCP*.pyd", "OCP*.so"):
+        for cand in site_dir.glob(pat):
+            if cand.is_file():
+                return True
+    return False
+
+
+def _has_ocp_in_python_prefix(python_exe: Path) -> bool:
+    """纯文件系统检查指定 Python 解释器对应的 site-packages 中是否已有 OCP（不启动子进程）。"""
+    try:
+        resolved = python_exe.expanduser().resolve()
+    except OSError:
+        return False
+    if not resolved.is_file():
+        return False
+
+    parent = resolved.parent
+    env_root = parent.parent if parent.name.lower() in {"scripts", "bin"} else parent
+    if _site_packages_has_ocp(env_root / "Lib" / "site-packages"):
+        return True
+    lib_dir = env_root / "lib"
+    if lib_dir.is_dir():
+        for py_sub in lib_dir.glob("python3.*"):
+            if _site_packages_has_ocp(py_sub / "site-packages"):
+                return True
+    return False
+
+
+def _inspect_gb_step_python_env() -> tuple[Path | None, str | None]:
+    """检查 GB_STEP_PYTHON 环境变量并返回 (candidate_path, warning_message)。"""
+    raw = os.environ.get("GB_STEP_PYTHON", "").strip()
+    if not raw:
+        return None, None
+    cand = Path(raw).expanduser()
+    try:
+        resolved = cand.resolve()
+    except OSError:
+        return None, f"GB_STEP_PYTHON 指定的路径无效: {raw}"
+    if not resolved.is_file():
+        return None, f"GB_STEP_PYTHON 指定的解释器不存在: {resolved}"
+    if not _has_ocp_in_python_prefix(resolved):
+        return None, f"GB_STEP_PYTHON 指定的 Python 环境未检测到 OCP (cadquery-ocp): {resolved}"
+    return resolved, None
+
+
+def discover_ocp_python() -> str | None:
+    """探测已配置的 OCP Python 解释器路径（仅查确定性来源：GB_STEP_PYTHON 与 step-read-part 同目录 Python）。"""
+    candidates: list[Path] = []
+    env_cand, _ = _inspect_gb_step_python_env()
+    if env_cand is not None:
+        candidates.append(env_cand)
+
+    cli_path = shutil.which("step-read-part")
+    if cli_path:
+        cli_dir = Path(cli_path).resolve().parent
+        candidates.extend([cli_dir / "python.exe", cli_dir / "python"])
+
+    seen: set[str] = set()
+    for cand in candidates:
+        key = str(cand).lower() if os.name == "nt" else str(cand)
+        if key in seen:
+            continue
+        seen.add(key)
+        if _has_ocp_in_python_prefix(cand):
+            return str(cand.expanduser().resolve())
+    return None
+
+
+def _build_missing_ocp_remediation(
+    *,
+    python_ver: str,
+    py_supports_ocp: bool,
+    discovered_py: str | None,
+    env_warning: str | None = None,
+) -> str:
+    prefix = f"{env_warning}；" if env_warning else ""
+    if discovered_py:
+        return (
+            f"{prefix}当前 Python ({python_ver}) 未安装 OCP，但已探测到就绪的 OCP 环境: {discovered_py}。"
+            "可直接使用该 Python 运行 step_read_part.py。"
+        )
+    if not py_supports_ocp:
+        return (
+            f"{prefix}当前 Python ({python_ver}) 暂不兼容 cadquery-ocp（目前支持 Python 3.10~3.12），"
+            "请勿在当前环境强行安装。"
+            "请改用已配置 OCP 的 Python 3.10~3.12 虚拟环境（可通过 GB_STEP_PYTHON 指定），"
+            "或改用 .SLDPRT 直读 / .DXF 叠标 / 参数化模板出图模式。"
+        )
+    return (
+        f"{prefix}当前 Python ({python_ver}) 未安装可选依赖 cadquery-ocp (OpenCASCADE)。"
+        "如需启用 STEP 无头 HLR 解析，可运行: python -m pip install -e \".[step]\" "
+        "（或 python -m pip install \"cadquery-ocp>=7.7.2,<7.9.4\"），或通过 GB_STEP_PYTHON 指定已就绪虚拟环境；"
+        "若无需 STEP 模式，可直接走 .SLDPRT 直读 / .DXF 叠标 / 参数化出图模式。"
+    )
+
+
 def check_step_environment() -> dict[str, Any]:
     """纯只读检测当前 Python 环境是否具备读取与解析 STEP 能力（延迟加载 OCP）。"""
     ocp_installed = _has_module("OCP")
@@ -102,21 +211,29 @@ def check_step_environment() -> dict[str, Any]:
     ezdxf_installed = _has_module("ezdxf")
     pillow_installed = _has_module("PIL")
     can_read = bool(ocp_installed)
+    python_ver = sys.version.split()[0]
+    py_supports_ocp = _python_supports_ocp()
+    _, env_warning = _inspect_gb_step_python_env()
+    discovered_py = None if ocp_installed else discover_ocp_python()
 
     remediation = ""
     if not ocp_installed:
-        remediation = (
-            "当前 Python 环境未安装 cadquery-ocp (OpenCASCADE)。"
-            "请使用 Python 3.10~3.12 虚拟环境执行: pip install \"cadquery-ocp>=7.7.2,<7.9.4\""
+        remediation = _build_missing_ocp_remediation(
+            python_ver=python_ver,
+            py_supports_ocp=py_supports_ocp,
+            discovered_py=discovered_py,
+            env_warning=env_warning,
         )
 
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "platform": sys.platform,
-        "python_version": sys.version.split()[0],
+        "python_version": python_ver,
         "python_executable": sys.executable,
+        "python_supports_ocp": py_supports_ocp,
         "ocp_installed": ocp_installed,
         "ocp_version": ocp_version,
+        "discovered_ocp_python": discovered_py,
         "matplotlib_installed": matplotlib_installed,
         "numpy_installed": numpy_installed,
         "ezdxf_installed": ezdxf_installed,
@@ -125,15 +242,27 @@ def check_step_environment() -> dict[str, Any]:
         "remediation": remediation,
         "fallback_options": list(_DEFAULT_FALLBACK_OPTIONS) if not can_read else [],
     }
+    if env_warning:
+        out["step_python_env_warning"] = env_warning
+    return out
 
 
 def _import_ocp() -> dict[str, Any]:
     """延迟导入所需的 OCP 类，缺失时抛出结构化 StepUnavailableError。"""
     if not _has_module("OCP"):
+        python_ver = sys.version.split()[0]
+        py_supports_ocp = _python_supports_ocp()
+        _, env_warning = _inspect_gb_step_python_env()
+        discovered_py = discover_ocp_python()
         raise StepUnavailableError(
             "MISSING_OCP",
-            f"当前环境 ({sys.executable}) 未安装 OCP (cadquery-ocp)。",
-            remediation="请切换至已安装 cadquery-ocp 的 Python 3.11/3.12 虚拟环境或执行 pip install \"cadquery-ocp>=7.7.2,<7.9.4\"。",
+            f"当前环境 ({sys.executable}, Python {python_ver}) 未安装 OCP (cadquery-ocp)。",
+            remediation=_build_missing_ocp_remediation(
+                python_ver=python_ver,
+                py_supports_ocp=py_supports_ocp,
+                discovered_py=discovered_py,
+                env_warning=env_warning,
+            ),
         )
     try:
         from OCP.Bnd import Bnd_Box
@@ -552,9 +681,9 @@ def _match_gb1095_keyway(shaft_d_mm: float | None, width_mm: float, depth_mm: fl
     if shaft_d_mm is None:
         return None
     try:
-        from .gb_templates import GB_KEYWAY_TABLE
+        from ._gb_common import GB_KEYWAY_TABLE
     except ImportError:
-        from gb_templates import GB_KEYWAY_TABLE
+        from _gb_common import GB_KEYWAY_TABLE
     for dmin, dmax, spec in GB_KEYWAY_TABLE:
         if dmin < shaft_d_mm <= dmax:
             b_std = float(spec["b"])
@@ -1455,7 +1584,9 @@ def _extract_section_hatch_loops(
             pln = surf.Plane()
             n_dir = pln.Axis().Direction()
             n_vec = [float(n_dir.X()), float(n_dir.Y()), float(n_dir.Z())]
-            if abs(_vec_dot(n_vec, eye_unit)) > 0.999:
+            if face.Orientation() == ocp["TopAbs_REVERSED"]:
+                n_vec = [-n_vec[0], -n_vec[1], -n_vec[2]]
+            if _vec_dot(n_vec, eye_unit) > 0.999:
                 loc = pln.Location()
                 dist_to_cut = abs(
                     _vec_dot(
@@ -1505,7 +1636,7 @@ def project_section_hlr(
     summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
-    对 3D STEP 实体执行真实平面剖切，并对剖后实体运行 HLR 消隐投影：
+    对 3D STEP 实体执行单一平面全剖布尔切割，并对剖后实体运行 HLR 消隐投影：
     自动产出包含剖切截面轮廓及后方通孔/沉孔端面可见粗实线的 OUTLINE 图层与精确剖面环 hatch_loops。
     """
     ocp = _import_ocp()
@@ -2109,7 +2240,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.json:
             print(json.dumps(env_info, ensure_ascii=False, indent=2))
         else:
-            print(f"can_read_step={env_info['can_read_step']} ocp_version={env_info['ocp_version']}")
+            print(
+                f"can_read_step={env_info['can_read_step']} "
+                f"ocp_version={env_info['ocp_version']} "
+                f"python_supports_ocp={env_info['python_supports_ocp']}"
+            )
+            if env_info.get("step_python_env_warning"):
+                print(f"warning={env_info['step_python_env_warning']}")
+            if env_info.get("discovered_ocp_python"):
+                print(f"discovered_ocp_python={env_info['discovered_ocp_python']}")
             if env_info["remediation"]:
                 print(env_info["remediation"])
         return 0

@@ -32,19 +32,19 @@
 
 ### 1. 参数化国标工程图生成（出图引擎）
 - **同构多格式导出**：调用 `GBDrawingSheet.save(...)` 一次同步生成无限缩放的 **1:1 矢量 PDF**（Type42 字体内嵌）、**300DPI PNG** 与严格分层（`OUTLINE` / `CENTER` / `DIM` / `HATCH` / `TEXT` / `FRAME`）的 **AutoCAD R2010 DXF**；通过 `dxf-to-dwg` 可无头调用本机 `ODAFileConverter` 或 AutoCAD `accoreconsole` 转换 `.dwg`（未安装时安全保留标准 DXF，不干扰既有 CAD 会话）。
-- **多模式出图与 STEP 无头 HLR / 3D 剖视**：支持用 `step-read-part`（基于可选 OpenCASCADE/OCP 依赖 `pip install -e ".[step]"`）跨平台无头解析 `.step`/`.stp` 三维特征（含自动将键槽对准主视朝向），通过 `project_shape_hlr` 导出第一角精确 HLR 消隐分层 DXF 底图，并支持 `project_section_hlr` 直接对 3D 实体执行平面剖切与截面环（`hatch_loops`）提取（打通 `.SLDPRT -> STEP -> HLR` 闭环）；亦支持用 `dxf-summary` 提取已有 CAD/DXF 几何摘要后通过 `draw_dxf_underlay(...)` 叠标（Windows 装有 SolidWorks 时亦可通过内置 `sw-read-part` 直读 `.SLDPRT`/`.SLDASM` 尺寸与预览图），或纯参数调用内置模板（阶梯轴、盲螺孔局部剖、平键/轮毂键槽 `GB/T 1095-2003`、砂轮越程槽放大图、齿轮/蜗轮蜗杆/链轮/棘轮参数表、装配图明细栏与零件序号、`GB/T 1800.2-2020` 公差查表）。
+- **多模式出图与 STEP 无头 HLR / 3D 全剖**：按四种独立输入模式严格解耦并支持正交可选输出——① Windows 安装有 SolidWorks 时，通过内置 `sw-read-part` 直读 `.SLDPRT`/`.SLDASM` 尺寸、B-Rep 与预览图后直接离线出图（**默认不依赖 OCP**；含复杂螺旋/自由曲面且已有 OCP 环境时可选 `--export-step` 接力 HLR）；② 持有 `.step`/`.stp` 时，通过 `step-read-part`（可选 `[step]` 依赖 `cadquery-ocp`）无头解析三维特征并导出第一角精确 HLR 消隐分层 DXF 与单平面全剖 `project_section_hlr` 截面环（`hatch_loops`）；③ 持有 `.dxf` 时，通过 `dxf-summary` + `draw_dxf_underlay(...)` 叠加国标标注；④ 纯参数调用内置模板（阶梯轴、盲螺孔局部剖、平键/轮毂键槽 `GB/T 1095-2003`、砂轮越程槽放大图、圆柱/圆锥齿轮/蜗轮/花键及标准紧固件/弹簧模板、齿轮/蜗杆/链轮/棘轮参数表、装配图明细栏与零件序号、`GB/T 1800.2-2020` 公差查表）；输出默认同步生成 `.pdf`/`.png`/`.dxf`，用户明确需要时可无头转换 `.dwg`。
 - **出图内置审图闭环**：传入 `save(..., audit=True)` 可在导出图纸的同时自动运行国标自检并输出审图报告与批注图。
 - **扩展几何建模**：[scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) 仅依赖 `numpy`，按 `GB/T 12204-1990` 正交平面参考系执行车刀三维凸多面体半空间斜切，直接导出标准 **ISO 10303-21 STEP AP214**（`MANIFOLD_SOLID_BREP`）实体。
 
 ### 2. 跨平台国标工程图自动审查（`gb-audit`）
-- **矢量工程图离线审查**：无需商业 CAD，支持 SolidWorks / UG (Siemens NX) / Creo / CATIA / Inventor / AutoCAD / 中望 CAD / 浩辰 CAD / CAXA / FreeCAD 导出的 **PDF / DXF**，覆盖 **64 项**现行 GB/T 规范校验（`GB/T 1800.2-2020` 极限偏差数值核对、40+ 条废止标准代号、`4-Φ10` → `4×Φ10`、光孔/螺纹公差混用、`HBW`、材料与工艺自洽、同轴线性封闭尺寸链 `CLOSED_DIM_CHAIN` 检测）、GD&T 与剖视逻辑闭环（形状公差禁带基准、`Φ` 前缀、未定义基准引用、公差层级协调、基准/剖视字母重名冲突、双向剖切标号配对 `SECTION_UNPAIRED_LABEL`、剖面孤立悬空块检测 `SECTION_ISOLATED_HATCH_ISLAND`）与几何图面碰撞（文字压线/重叠/倒置、左上 `30°` 禁区、60° 粗糙度方向与 `Ra`、剖面线倾角、图框越界、仿宋字体内嵌与缺字检查）。
+- **矢量工程图离线审查 + 位图混合核验**：无需商业 CAD，支持 SolidWorks / UG (Siemens NX) / Creo / CATIA / Inventor / AutoCAD / 中望 CAD / 浩辰 CAD / CAXA / FreeCAD 导出的 **PDF / DXF** 以及图纸照片/截图，总计内置 **64 项**审图规则（含矢量离线规则 + 位图画质/确定性查表/人工联合核验规则），覆盖 `GB/T 1800.2-2020` 极限偏差数值核对、40+ 条废止标准代号、`4-Φ10` → `4×Φ10`、光孔/螺纹公差混用、`HBW`、材料与工艺自洽、同轴线性封闭尺寸链 `CLOSED_DIM_CHAIN` 检测、GD&T 与剖视逻辑闭环（形状公差禁带基准、`Φ` 前缀、未定义基准引用、公差层级协调、基准/剖视字母重名冲突、双向剖切标号配对 `SECTION_UNPAIRED_LABEL`、剖面孤立悬空块检测 `SECTION_ISOLATED_HATCH_ISLAND`）与几何图面碰撞（文字压线/重叠/倒置、左上 `30°` 禁区、60° 粗糙度方向与 `Ra`、剖面线倾角、图框越界、仿宋字体内嵌与缺字检查）。
 - **照片 / 截图 / 扫描件 PDF 双轨审图**：传入 `.png`/`.jpg`/`.webp` 或无矢量文字的扫描件 PDF 时自动切换高清切片模式（含 90° 旋正竖排公差带条带）与离线画质预检，支持 `--check-texts` / `--check-keyway` 确定性查表、`--issues-json` / `--overlay-out` 绘制红橙蓝框错图，以及可选 `--vlm`（OpenAI 兼容多模态接口）直审。
 - **工程化输出**：支持 `--lang zh|en|both`、`--strict`（存在 `ERROR` 时返回非零退出码，用于 CI 卡口）、`--json` 结构化报告与 `--annotate-dir` 生成防重叠标注图。
 
 ### 3. AI Agent Skill 与 GB/T 工程规范库
 - **即插即用的 Skill 定义**：仓库根目录包含 [SKILL.md](SKILL.md) 与 [references/annotation_ergonomics.md](references/annotation_ergonomics.md)，可直接挂载至 **Claude Code / Cursor / Codex / Antigravity** 等支持 Agent Skill 的工具，将现行 GB/T 布局铁律与公差/GD&T/粗糙度规则注入上下文，并配合 `dxf-summary` 避免大模型手算坐标产生幻觉。
 - **不会写 Python 也能用（3 步）**：
-  1. 克隆本仓库并安装依赖（`pip install -e .` 或 `pip install -r requirements.txt`）；
+  1. 克隆本仓库并安装依赖（`python -m pip install -e .` 或 `python -m pip install -r requirements.txt`）；
   2. 在支持 Skill 的 AI 编码助手中打开本目录（或将 [SKILL.md](SKILL.md) 加入对话上下文）；
   3. 用自然语言直接下达出图或审图指令，例如：
      - **出图**：「用 `gb-drawing-kit` 画一根三段阶梯轴工程图（A3 图幅，45钢，带 Φ25k6 轴颈与键槽），导出 PDF/PNG/分层 DXF 并自检到 `ERROR=0`。」
@@ -60,8 +60,8 @@
 
 | 软件 / 平台 | 集成层级 | 具体用法与出图 / 审图路径 | 适用系统 |
 | :--- | :--- | :--- | :--- |
-| **SolidWorks** | **原生只读直连 + 中性文件** | 内置 `sw-read-part` 直读 `.SLDPRT` / `.SLDASM`（支持 `--active` 读取当前活动窗口与 `--export-step` 一键接力 HLR 出图）；亦兼容 `solidworks-automation` MCP | Windows（原生直读）/ 全平台（STEP） |
-| **UG / Siemens NX** | **中性文件无缝兼容** | 导出 `.step` / `.stp`（STEP214）→ `step-read-part` 无头 HLR 消隐/真实 3D 剖视出图；制图模块导出 `PDF` / `DXF` → `gb-audit` 自动审图 | Windows / macOS / Linux |
+| **SolidWorks** | **原生只读直连 + 离线参数化** | 内置 `sw-read-part` 直读 `.SLDPRT` / `.SLDASM`（支持 `--active` 读取当前活动窗口）后直接用 `GBDrawingSheet` 离线出图，**不依赖 OCP**（仅含复杂螺旋/自由曲面且已有 OCP 时可选 `--export-step` 接力 HLR）；亦兼容 `solidworks-automation` MCP | Windows（原生直读）/ 全平台（STEP） |
+| **UG / Siemens NX** | **中性文件无缝兼容** | 导出 `.step` / `.stp`（STEP214）→ `step-read-part` 无头 HLR 消隐/单平面全剖出图；制图模块导出 `PDF` / `DXF` → `gb-audit` 自动审图 | Windows / macOS / Linux |
 | **PTC Creo (Pro/E)、CATIA、Autodesk Inventor、Fusion、Solid Edge** | **中性文件无缝兼容** | 导出 `.step` / `.stp`（AP203 / AP214 / AP242）无头出图，或导出 `DXF` 底图叠标 / `PDF` 审图 | Windows / macOS / Linux |
 | **中望 3D (ZW3D)、CAXA 3D、浩辰 3D 等国产三维 CAD** | **中性文件无缝兼容** | 导出 `.step` / `.stp`、`.dxf` 或 `.pdf` 即可直接执行离线出图与 64 项国标审图 | Windows / macOS / Linux |
 | **FreeCAD、Onshape、Rhino、Build123d、CadQuery** | **中性文件无缝兼容** | 导出 `.step` / `.stp` 或 `.dxf` 即可无头 HLR 出图与国标审图 | Windows / macOS / Linux |
@@ -108,7 +108,7 @@ python -m pip install -r requirements.txt
 python -m pip install -e ".[step]"
 ```
 
-> 强烈建议使用 `python -m pip`（而非裸 `pip`），以确保依赖安装到你实际调用 `python` 的同一个解释器中（尤其在客户端内置沙箱 Python 与系统 Python 共存时）。Windows 下执行上述任一安装命令会自动安装 `pywin32`（macOS/Linux 自动跳过），安装有 SolidWorks 的电脑即可无需任何 MCP 直接通过 `sw-read-part --check-env`、`sw-read-part --active`（直读当前窗口零件）或 `scripts/sw_read_part.py <零件.SLDPRT>` 只读提取尺寸、特征与多视角预览图（配合 `--export-step` 与 `step-read-part` 实现 HLR 闭环）；未安装 SolidWorks 或非 Windows 环境会自动降级至 STEP HLR 出图、DXF 叠标、参数化出图与跨平台审图。
+> 强烈建议使用 `python -m pip`（而非裸 `pip`），以确保依赖安装到你实际调用 `python` 的同一个解释器中（尤其在客户端内置沙箱 Python 与系统 Python 共存时）。Windows 下执行上述基础安装命令会自动安装 `pywin32`（macOS/Linux 自动跳过），安装有 SolidWorks 的电脑即可无需任何 MCP 或 OCP 直接通过 `sw-read-part --check-env`、`sw-read-part --active`（直读当前窗口零件）或 `scripts/sw_read_part.py <零件.SLDPRT>` 只读提取尺寸、特征与多视角预览图并离线出图（仅含复杂螺旋/自由曲面且已有 Python 3.10–3.12 OCP 环境时才可选配合 `--export-step` 与 `step-read-part`）；未安装 SolidWorks 或非 Windows 环境会自动降级至 STEP HLR 出图、DXF 叠标、参数化出图与跨平台审图。
 
 ### 方式一：生成国标工程图（Python API & 示例）
 
@@ -207,6 +207,7 @@ python -X utf8 scripts/install_skill.py --check
 | 变量名 | 用途 | 跨平台说明 |
 | :--- | :--- | :--- |
 | `GB_DRAWING_FONT` | 指定主出图字体文件路径 | Windows 默认自动探测 `simfang.ttf`；Linux 建议安装 `fonts-noto-cjk` 或开源 `FandolFang`，macOS 自动探测 `Songti.ttc` |
+| `GB_STEP_PYTHON` | 指定已安装 `cadquery-ocp` 的 Python 路径 | 仅 `.step`/`.stp` 模式需要；当系统默认 Python 为 3.13/3.14 或未装 OCP 时，可指向 Python 3.10–3.12 虚拟环境中的 `python.exe` |
 | `GB_AUDIT_OVERLAY_FONT` | 指定批注框文字字体 | 默认按系统自动回退（Windows `msyh.ttc` / macOS `PingFang.ttc` / Linux `DejaVuSans.ttf` 或 CJK 字体） |
 | `ODA_CONVERTER_PATH` | 指定 `ODAFileConverter` 路径 | 用于 `dxf-to-dwg` 无头转换（可选） |
 | `AUTOCAD_CORE_CONSOLE` | 指定 `accoreconsole.exe` 路径 | 用于 `dxf-to-dwg` 无头转换（可选） |

@@ -175,7 +175,7 @@ def audit_image(
             "INFO",
             "image",
             f"检测到较高彩色/环境底色比例（{color_ratio * 100:.1f}%），可能为实拍照片或彩色 CAD 截图",
-            suggestion="若为纸质图纸拍照，建议拍正平视角；若由 CAD 导出，推荐导出单色矢量 PDF/DXF 以获全量 57 项规则检查",
+            suggestion="若为纸质图纸拍照，建议拍正平视角；若由 CAD 导出，推荐导出单色矢量 PDF/DXF 以获全量国标矢量规则检查",
         ))
 
     tiles_meta: dict[str, Any] | None = None

@@ -58,6 +58,10 @@ class TestGBDrawingKit(unittest.TestCase):
             self.assertIsNotNone(tol)
             self.assertEqual(tol["upper_str"], "+0.018")
             self.assertEqual(tol["lower_str"], "0")
+            self.assertEqual(sheet.lookup_keyway(30.0)["b"], 8.0)
+            self.assertEqual(sheet.lookup_spline(23.0)["N"], 6)
+            self.assertEqual(sheet.lookup_bearing("6206")["D"], 62.0)
+            self.assertTrue(len(sheet.build_gear_params("spur", m=2.5, z=24)) >= 4)
         finally:
             import matplotlib.pyplot as plt
             plt.close(sheet.fig)
@@ -1265,7 +1269,7 @@ class TestGBDrawingKit(unittest.TestCase):
         self.assertIsInstance(wrapped, _WrappedChild)
 
         # 2) 验证 GetActiveObject 报 TYPE_E_ELEMENTNOTFOUND 且进程运行中时，回退 Dispatch 附着读取活动零件且不 CloseDoc
-        doc1 = _FakeDoc(doc_type=1, path=r"C:\Users\LI\Desktop\17.SLDPRT", title="17")
+        doc1 = _FakeDoc(doc_type=1, path=r"C:\Work\sample_part.SLDPRT", title="sample_part")
         sw_active = _FakeSW(active=doc1)
 
         def _raise_type_elem(_prog):
@@ -1286,7 +1290,7 @@ class TestGBDrawingKit(unittest.TestCase):
             rc = sw_read_part.main(["--active", "--json"])
         self.assertEqual(rc, 0)
         payload = json.loads(buf.getvalue())
-        self.assertEqual(payload["title"], "17")
+        self.assertEqual(payload["title"], "sample_part")
         self.assertTrue(payload["was_already_open"])
         self.assertEqual(sw_active.closed_titles, [])
         self.assertFalse(sw_active.visible_set)
@@ -1301,7 +1305,7 @@ class TestGBDrawingKit(unittest.TestCase):
              mock.patch.object(sw_read_part, "_import_com_dependencies", return_value=(fake_pythoncom, fake_win32_list, object)), \
              mock.patch.object(sw_read_part, "_is_solidworks_process_running", return_value=True):
             res_list = sw_read_part.read_active_solidworks_part()
-        self.assertEqual(res_list["title"], "17")
+        self.assertEqual(res_list["title"], "sample_part")
 
         sw_empty = _FakeSW(active=None, docs=())
         fake_win32_empty = types.SimpleNamespace(
@@ -1335,6 +1339,7 @@ class TestGBDrawingKit(unittest.TestCase):
             self.assertIs(model, doc_open)
 
     def test_install_skill_discovery_and_install(self) -> None:
+        import io
         import install_skill
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1384,6 +1389,40 @@ class TestGBDrawingKit(unittest.TestCase):
             self.assertEqual(same_res["status"], "already_in_place")
             self.assertTrue(same_res["verified"])
 
+            # 同时存在 doubao 与其他客户端时，--install-deps 仍始终以 source_dir 执行 editable 安装
+            fake_disc = {
+                "skill_name": install_skill.SKILL_NAME,
+                "clients": {
+                    "doubao": {
+                        "label": "豆包",
+                        "client_detected": True,
+                        "target_parent": str(localapp / "DoubaoSkills"),
+                        "target_dir": str(localapp / "DoubaoSkills" / "gb-drawing-kit"),
+                        "skill_installed": False,
+                    },
+                    "claude": {
+                        "label": "Claude Code",
+                        "client_detected": True,
+                        "target_parent": str(home / ".claude" / "skills"),
+                        "target_dir": str(home / ".claude" / "skills" / "gb-drawing-kit"),
+                        "skill_installed": False,
+                    },
+                },
+                "warnings": [],
+            }
+            called_pip_dirs: list[Path] = []
+            with mock.patch.object(install_skill, "discover_skill_targets", return_value=fake_disc), \
+                 mock.patch.object(install_skill, "_default_source_dir", return_value=repo_root), \
+                 mock.patch("sys.stdout", io.StringIO()), \
+                 mock.patch.object(
+                     install_skill,
+                     "_run_pip_editable_install",
+                     side_effect=lambda p: (called_pip_dirs.append(Path(p)) or {"command": "pip", "returncode": 0, "stdout_tail": "", "stderr_tail": ""}),
+                 ):
+                rc_inst = install_skill.main(["--target", "auto", "--install-deps", "--json"])
+            self.assertEqual(rc_inst, 0)
+            self.assertEqual(called_pip_dirs, [repo_root.resolve()])
+
     def test_step_read_part_check_env_and_missing_ocp_fallback(self) -> None:
         import io
         import json
@@ -1393,19 +1432,76 @@ class TestGBDrawingKit(unittest.TestCase):
         self.assertTrue(env_info["ok"])
         self.assertIn("can_read_step", env_info)
         self.assertIn("ocp_installed", env_info)
+        self.assertNotIn("auto_install_ocp_allowed", env_info)
 
+        # 1) Python 3.14 不兼容 OCP 时提示勿在当前环境强装；Python 3.11 兼容时正常引导 python -m pip 安装
         buf = io.StringIO()
         err = io.StringIO()
         with mock.patch.object(step_read_part, "_has_module", return_value=False), \
+             mock.patch.object(step_read_part, "discover_ocp_python", return_value=None), \
+             mock.patch.object(step_read_part.sys, "version_info", (3, 14, 0, "alpha", 1)), \
+             mock.patch.dict(os.environ, {}, clear=False), \
              mock.patch("sys.stdout", buf), \
              mock.patch("sys.stderr", err):
+            os.environ.pop("GB_STEP_PYTHON", None)
+            env_py314 = step_read_part.check_step_environment()
+            self.assertFalse(env_py314["can_read_step"])
+            self.assertFalse(env_py314["python_supports_ocp"])
+            self.assertIn("请勿在当前环境强行安装", env_py314["remediation"])
             rc = step_read_part.main(["fake.step", "--json"])
         self.assertEqual(rc, 2)
         payload = json.loads(buf.getvalue())
         self.assertFalse(payload["ok"])
         self.assertEqual(payload["error_code"], "MISSING_OCP")
-        self.assertTrue(payload["remediation"])
+        self.assertIn("请勿在当前环境强行安装", payload["remediation"])
         self.assertTrue(len(payload["fallback_options"]) >= 1)
+
+        with mock.patch.object(step_read_part, "_has_module", return_value=False), \
+             mock.patch.object(step_read_part, "discover_ocp_python", return_value=None), \
+             mock.patch.object(step_read_part.sys, "version_info", (3, 11, 9, "final", 0)), \
+             mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GB_STEP_PYTHON", None)
+            env_py311 = step_read_part.check_step_environment()
+            self.assertTrue(env_py311["python_supports_ocp"])
+            self.assertIn("python -m pip install", env_py311["remediation"])
+            self.assertNotIn("严禁", env_py311["remediation"])
+
+        # 2) GB_STEP_PYTHON 有效（含单文件 .pyd/.so 扩展模块兼容）与无效路径告警
+        with tempfile.TemporaryDirectory() as tmp_env:
+            fake_root = Path(tmp_env) / "venv-fake"
+            if os.name == "nt":
+                fake_py = fake_root / "Scripts" / "python.exe"
+                fake_site = fake_root / "Lib" / "site-packages"
+                fake_single_ext = fake_site / "OCP.cp311-win_amd64.pyd"
+            else:
+                fake_py = fake_root / "bin" / "python"
+                fake_site = fake_root / "lib" / "python3.11" / "site-packages"
+                fake_single_ext = fake_site / "OCP.cpython-311-x86_64-linux-gnu.so"
+            fake_py.parent.mkdir(parents=True, exist_ok=True)
+            fake_py.write_text("", encoding="utf-8")
+            fake_site.mkdir(parents=True, exist_ok=True)
+            fake_single_ext.write_text("", encoding="utf-8")
+
+            with mock.patch.dict(os.environ, {"GB_STEP_PYTHON": str(fake_py)}), \
+                 mock.patch.object(step_read_part, "_has_module", return_value=False):
+                discovered = step_read_part.discover_ocp_python()
+                self.assertEqual(discovered, str(fake_py.resolve()))
+                env_disc = step_read_part.check_step_environment()
+                self.assertEqual(env_disc["discovered_ocp_python"], str(fake_py.resolve()))
+                self.assertIn(str(fake_py.resolve()), env_disc["remediation"])
+                self.assertNotIn("step_python_env_warning", env_disc)
+
+            bad_py = Path(tmp_env) / "nonexistent_python.exe"
+            with mock.patch.dict(os.environ, {"GB_STEP_PYTHON": str(bad_py)}), \
+                 mock.patch.object(step_read_part, "_has_module", return_value=False):
+                env_bad = step_read_part.check_step_environment()
+                self.assertIn("step_python_env_warning", env_bad)
+                self.assertIn("不存在", env_bad["step_python_env_warning"])
+
+        # 验证 _match_gb1095_keyway 查表无需引入 matplotlib
+        kw_res = step_read_part._match_gb1095_keyway(40.0, 12.0, 5.0)
+        self.assertIsNotNone(kw_res)
+        self.assertIn("b=12", kw_res)
 
         # 验证第一角投影四视图坐标系均满足右手正交基
         views = step_read_part._make_first_angle_view_axes({"front_view_dir": [0.0, 0.0, 1.0], "front_x_dir": [1.0, 0.0, 0.0]})
@@ -1635,21 +1731,42 @@ class TestGBDrawingKit(unittest.TestCase):
         ]
         feats_worm = [
             {"name": "螺旋线/涡状线1", "type": "Helix", "parent": None, "suppressed": False},
-            {"name": "扫描1", "type": "Sweep", "parent": None, "suppressed": False},
             {"name": "键槽切除", "type": "ICE", "parent": None, "suppressed": False},
         ]
         alerts = sw_read_part._analyze_feature_alerts(cyls_worm, [], feats_worm)
-        self.assertTrue(alerts["requires_hlr_underlay"])
-        self.assertEqual(alerts["recommended_pipeline"], "export_step_then_hlr_underlay")
+        self.assertFalse(alerts["requires_hlr_underlay"])
+        self.assertTrue(alerts["optional_hlr_recommended"])
+        self.assertEqual(alerts["recommended_pipeline"], "sw_parametric_direct_or_optional_hlr")
         self.assertEqual(len(alerts["narrow_grooves"]), 1)
         self.assertAlmostEqual(alerts["narrow_grooves"][0]["diameter_mm"], 37.5, places=2)
         self.assertAlmostEqual(alerts["narrow_grooves"][0]["axial_length_mm"], 1.7, places=2)
         cats = {cf["category"] for cf in alerts["complex_features"]}
-        self.assertIn("helical_or_swept", cats)
+        self.assertIn("helical_or_worm", cats)
         self.assertIn("keyway_or_slot_cut", cats)
         self.assertTrue(any("螺旋" in w for w in alerts["warnings"]))
 
-        # 纯简单光轴不应触发强制 HLR 告警
+        # 含齿轮/花键/普通扫描/键槽/螺纹/窄槽的阶梯轴：不强推 STEP/OCP，直接走 SW 参数化直读
+        cyls_shaft_keyway = [
+            {"body": "Body1", "diameter_mm": 50.0, "axis": [1.0, 0.0, 0.0], "face_box_mm": [0.0, -25.0, -25.0, 40.0, 25.0, 25.0]},
+            {"body": "Body1", "diameter_mm": 40.0, "axis": [1.0, 0.0, 0.0], "face_box_mm": [40.0, -20.0, -20.0, 80.0, 20.0, 20.0]},
+            {"body": "Body1", "diameter_mm": 37.0, "axis": [1.0, 0.0, 0.0], "face_box_mm": [38.0, -18.5, -18.5, 40.0, 18.5, 18.5]},
+        ]
+        feats_shaft_keyway = [
+            {"name": "凸台-拉伸1", "type": "Extrusion", "parent": None, "suppressed": False},
+            {"name": "直齿圆柱齿轮", "type": "Extrusion", "parent": None, "suppressed": False},
+            {"name": "矩形花键", "type": "Cut", "parent": None, "suppressed": False},
+            {"name": "油管扫描1", "type": "Sweep", "parent": None, "suppressed": False},
+            {"name": "键槽切除", "type": "ICE", "parent": None, "suppressed": False},
+            {"name": "M6 螺纹孔", "type": "CosmeticThread", "parent": None, "suppressed": False},
+        ]
+        alerts_shaft_keyway = sw_read_part._analyze_feature_alerts(cyls_shaft_keyway, [], feats_shaft_keyway)
+        self.assertFalse(alerts_shaft_keyway["requires_hlr_underlay"])
+        self.assertFalse(alerts_shaft_keyway["optional_hlr_recommended"])
+        self.assertEqual(alerts_shaft_keyway["recommended_pipeline"], "sw_parametric_direct")
+        self.assertEqual(len(alerts_shaft_keyway["narrow_grooves"]), 1)
+        self.assertEqual([cf["category"] for cf in alerts_shaft_keyway["complex_features"]], ["keyway_or_slot_cut"])
+
+        # 纯简单光轴不应触发可选 HLR 告警
         cyls_simple = [
             {"body": "Body1", "diameter_mm": 50.0, "axis": [1.0, 0.0, 0.0], "face_box_mm": [0.0, -25.0, -25.0, 40.0, 25.0, 25.0]},
             {"body": "Body1", "diameter_mm": 40.0, "axis": [1.0, 0.0, 0.0], "face_box_mm": [40.0, -20.0, -20.0, 80.0, 20.0, 20.0]},
@@ -1659,6 +1776,8 @@ class TestGBDrawingKit(unittest.TestCase):
         ]
         alerts_simple = sw_read_part._analyze_feature_alerts(cyls_simple, [], feats_simple)
         self.assertFalse(alerts_simple["requires_hlr_underlay"])
+        self.assertFalse(alerts_simple["optional_hlr_recommended"])
+        self.assertEqual(alerts_simple["recommended_pipeline"], "sw_parametric_direct")
         self.assertEqual(alerts_simple["narrow_grooves"], [])
         self.assertEqual(alerts_simple["complex_features"], [])
 
@@ -1666,9 +1785,14 @@ class TestGBDrawingKit(unittest.TestCase):
         from gb_audit import audit_pdf
         from gb_drawing_kit import GBDrawingSheet
 
-        def _build_section_pdf(path: Path, connect_hole_ends: bool) -> None:
+        def _build_section_pdf(path: Path, connect_hole_ends: bool, extra_text: str | None = None, as_assembly: bool = False) -> None:
             sheet = GBDrawingSheet("A4H", gb_strict_margin=True)
-            sheet.draw_border_and_title_block(title="孔口连通性测试", material="45钢", style="compact")
+            sheet.draw_border_and_title_block(title="孔口连通性测试", material="45钢", drawing_no="PART-001", style="compact")
+            if extra_text:
+                sheet._text(60.0, 190.0, extra_text, size_pt=9.0)
+            if as_assembly:
+                sheet._text(230.0, 80.0, "序号", size_pt=9.0)
+                sheet._text(250.0, 80.0, "名称", size_pt=9.0)
             # 上半法兰剖切过偏心通孔：孔外圈块 + 孔内圈主体块
             outer_poly = [(93.0, 165.0), (104.0, 165.0), (104.0, 172.0), (93.0, 172.0)]
             inner_poly = [(93.0, 130.0), (104.0, 130.0), (104.0, 159.0), (93.0, 159.0)]
@@ -1685,17 +1809,31 @@ class TestGBDrawingKit(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             p_bad = Path(tmp) / "isolated_bad.pdf"
+            p_bad_code = Path(tmp) / "isolated_bad_with_code_label.pdf"
             p_ok = Path(tmp) / "connected_ok.pdf"
+            p_asm = Path(tmp) / "assembly_skip.pdf"
             _build_section_pdf(p_bad, False)
+            _build_section_pdf(p_bad_code, False, extra_text="图样代号")
             _build_section_pdf(p_ok, True)
+            _build_section_pdf(p_asm, False, as_assembly=True)
 
             rep_bad = audit_pdf(str(p_bad))
             bad_errs = [it for it in rep_bad["issues"] if it["code"] == "SECTION_ISOLATED_HATCH_ISLAND" and it["severity"] == "ERROR"]
             self.assertGreaterEqual(len(bad_errs), 1)
 
+            # 即使图面有“图样代号”文字，非装配图仍须检出孤立剖面岛
+            rep_bad_code = audit_pdf(str(p_bad_code))
+            bad_code_errs = [it for it in rep_bad_code["issues"] if it["code"] == "SECTION_ISOLATED_HATCH_ISLAND" and it["severity"] == "ERROR"]
+            self.assertGreaterEqual(len(bad_code_errs), 1)
+
             rep_ok = audit_pdf(str(p_ok))
             ok_errs = [it for it in rep_ok["issues"] if it["code"] == "SECTION_ISOLATED_HATCH_ISLAND"]
             self.assertEqual(ok_errs, [])
+
+            # 真正含独立“序号”+“名称”表头的装配图才跳过单零件连通检测
+            rep_asm = audit_pdf(str(p_asm))
+            asm_errs = [it for it in rep_asm["issues"] if it["code"] == "SECTION_ISOLATED_HATCH_ISLAND"]
+            self.assertEqual(asm_errs, [])
 
     def test_step_project_section_hlr(self) -> None:
         import step_read_part
