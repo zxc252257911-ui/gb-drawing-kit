@@ -8,7 +8,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-58-orange)
+![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-62-orange)
 ![Agent Skill](https://img.shields.io/badge/AI%20Agent%20Skill-Ready-purple)
 
 </div>
@@ -19,10 +19,10 @@
 
 ## 效果预览
 
-| 参数化国标出图（`ERROR = 0` 矢量成品） | 跨平台自动审图（红/橙框中文批注叠加） |
+| 参数化国标出图（`ERROR = 0` 矢量成品） | 跨平台自动审图（红/橙/蓝框中文批注叠加） |
 | :---: | :---: |
-| ![阶梯轴国标工程图示例](examples/assets/stepped_shaft_demo.png) | ![中文红框审图批注示例](examples/assets/audit_negative_overlay_zh.png) |
-| 纯 Python 一次输出 1:1 矢量 PDF、300DPI PNG 与严格分层的 AutoCAD R2010 DXF | 自动检出过时国标、`4-Φ10`、公差带算错、`Ra` 漏写、硬度符号过时与材料工艺矛盾 |
+| ![蜗杆国标工程图示例](examples/assets/worm_drawing_preview.png) | ![蜗杆国标工程图红橙蓝审图批注示例](examples/assets/worm_audit_overlay_preview.png) |
+| 纯 Python 一次输出 1:1 矢量 PDF、300DPI PNG 与严格分层的 AutoCAD R2010 DXF（含参数表、局部剖、键槽断面与 5:1 放大图） | 自动检出粗糙度字位颠倒、文字压线/重叠、单一放大图多引线、尺寸语法错误与基准优化建议（红=ERROR / 橙=WARN / 蓝=INFO） |
 
 > 英文终端 / 海外协作场景可切换 `--lang en`（查看 [英文批注图](examples/assets/audit_negative_overlay_en.png)）或 `--lang both` 中英双语输出。
 
@@ -37,7 +37,7 @@
 - **扩展几何建模**：[scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) 仅依赖 `numpy`，按 `GB/T 12204-1990` 正交平面参考系执行车刀三维凸多面体半空间斜切，直接导出标准 **ISO 10303-21 STEP AP214**（`MANIFOLD_SOLID_BREP`）实体。
 
 ### 2. 跨平台国标工程图自动审查（`gb-audit`）
-- **矢量工程图离线审查**：无需商业 CAD，支持 SolidWorks / AutoCAD / CAXA / 中望 CAD / Creo / FreeCAD 导出的 **PDF / DXF**，覆盖 **58 项**现行 GB/T 规范校验（`GB/T 1800.2-2020` 极限偏差数值核对、40+ 条废止标准代号、`4-Φ10` → `4×Φ10`、光孔/螺纹公差混用、`HBW`、材料与工艺自洽）、GD&T 逻辑闭环（形状公差禁带基准、`Φ` 前缀、未定义基准引用、公差层级协调、基准/剖视字母重名冲突）与几何图面碰撞（文字压线/重叠/倒置、左上 `30°` 禁区、60° 粗糙度方向与 `Ra`、剖面线倾角、图框越界、仿宋字体内嵌与缺字检查）。
+- **矢量工程图离线审查**：无需商业 CAD，支持 SolidWorks / AutoCAD / CAXA / 中望 CAD / Creo / FreeCAD 导出的 **PDF / DXF**，覆盖 **62 项**现行 GB/T 规范校验（`GB/T 1800.2-2020` 极限偏差数值核对、40+ 条废止标准代号、`4-Φ10` → `4×Φ10`、光孔/螺纹公差混用、`HBW`、材料与工艺自洽）、GD&T 逻辑闭环（形状公差禁带基准、`Φ` 前缀、未定义基准引用、公差层级协调、基准/剖视字母重名冲突）与几何图面碰撞（文字压线/重叠/倒置、左上 `30°` 禁区、60° 粗糙度方向与 `Ra`、剖面线倾角、图框越界、仿宋字体内嵌与缺字检查）。
 - **照片 / 截图 / 扫描件 PDF 双轨审图**：传入 `.png`/`.jpg`/`.webp` 或无矢量文字的扫描件 PDF 时自动切换高清切片模式（含 90° 旋正竖排公差带条带）与离线画质预检，支持 `--check-texts` / `--check-keyway` 确定性查表、`--issues-json` / `--overlay-out` 绘制红橙蓝框错图，以及可选 `--vlm`（OpenAI 兼容多模态接口）直审。
 - **工程化输出**：支持 `--lang zh|en|both`、`--strict`（存在 `ERROR` 时返回非零退出码，用于 CI 卡口）、`--json` 结构化报告与 `--annotate-dir` 生成防重叠标注图。
 
@@ -157,10 +157,10 @@ python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 
 ---
 
-## 全部 58 项国标审图规则清单
+## 全部 62 项国标审图规则清单
 
 <details>
-<summary>点击展开查看 58 项内置规则码（支持 <code>--lang zh | en | both</code>）</summary>
+<summary>点击展开查看 62 项内置规则码（支持 <code>--lang zh | en | both</code>）</summary>
 
 | # | 规则码 (`code`) | 中文标签 (`zh`) | 英文标签 (`en`) |
 | :---: | :--- | :--- | :--- |
@@ -222,6 +222,10 @@ python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 | 56 | `KEYWAY_SPEC_MISMATCH` | 键槽尺寸或公差不符 | Keyway Spec Mismatch |
 | 57 | `RASTER_INPUT_NEEDS_VISUAL_AUDIT` | 位图转入混合审图 | Raster Hybrid Audit Mode |
 | 58 | `PROJECTION_SYMBOL_ERROR` | 投影符号方向错误 | Wrong Projection Symbol |
+| 59 | `FLOATING_DIM_TEXT` | 尺寸数字悬空脱离 | Floating Dimension Text |
+| 60 | `GDT_ARROW_PARALLEL_TO_SURFACE` | 公差箭头平行于表面 | GD&T Arrow Parallel to Surface |
+| 61 | `GDT_LEADER_INVALID_SIDE` | 公差框指引线出边错误 | Invalid GD&T Leader Exit Side |
+| 62 | `ROUGHNESS_LINE_COLLISION` | 粗糙度符号压线碰撞 | Roughness Symbol Collision |
 
 </details>
 

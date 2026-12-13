@@ -420,6 +420,253 @@ class TestGBDrawingKit(unittest.TestCase):
             self.assertIn("ISO-10303-21;", content)
             self.assertIn("MANIFOLD_SOLID_BREP", content)
 
+    def test_pdf_overlay_merges_external_issues_json_cli(self) -> None:
+        import json
+        import subprocess
+        from PIL import Image
+        import audit_negative_demo
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            pdf_p = tmp_dir / "neg_cli.pdf"
+            issues_p = tmp_dir / "ext_issues.json"
+            ov_p = tmp_dir / "neg_cli_audit.png"
+
+            sheet = audit_negative_demo.build_flawed_sheet()
+            sheet.save(pdf_path=str(pdf_p), audit=False)
+
+            issues_p.write_text(
+                json.dumps(
+                    {
+                        "issues": [
+                            {
+                                "code": "PROJECTION_SYMBOL_ERROR",
+                                "severity": "ERROR",
+                                "bbox_norm": [0.78, 0.80, 0.94, 0.92],
+                                "label_suffix": "第一角投影画反",
+                                "message": "标题栏右下角投影符号画反",
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            proc_json = subprocess.run(
+                [
+                    sys.executable,
+                    "-X",
+                    "utf8",
+                    str(SCRIPTS_DIR / "gb_audit.py"),
+                    str(pdf_p),
+                    "--issues-json",
+                    str(issues_p),
+                    "--overlay-out",
+                    str(ov_p),
+                    "--json",
+                    "--lang",
+                    "zh",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(proc_json.returncode, 0, msg=proc_json.stderr)
+            rep = json.loads(proc_json.stdout)
+            codes = {it["code"] for it in rep["issues"]}
+            self.assertIn("OUTDATED_GB_STANDARD", codes)
+            self.assertIn("PROJECTION_SYMBOL_ERROR", codes)
+            self.assertEqual(Path(rep["audit_png"]).resolve(), ov_p.resolve())
+            self.assertTrue(ov_p.is_file() and ov_p.stat().st_size > 2000)
+            with Image.open(ov_p) as im_ov:
+                self.assertGreaterEqual(im_ov.width, 1200)
+
+            proc_txt = subprocess.run(
+                [
+                    sys.executable,
+                    "-X",
+                    "utf8",
+                    str(SCRIPTS_DIR / "gb_audit.py"),
+                    str(pdf_p),
+                    "--issues-json",
+                    str(issues_p),
+                    "--overlay-out",
+                    str(ov_p),
+                    "--lang",
+                    "zh",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(proc_txt.returncode, 0, msg=proc_txt.stderr)
+            self.assertIn("已输出红橙蓝错误批注图", proc_txt.stdout)
+
+    def test_dxf_audit_overlay_and_cli_reminder(self) -> None:
+        import json
+        import subprocess
+        import ezdxf
+        from PIL import Image
+        import gb_audit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            dxf_p = tmp_dir / "sample_bad.dxf"
+            ov_p = tmp_dir / "sample_bad_audit.png"
+            ov_cli_p = tmp_dir / "sample_bad_cli_audit.png"
+
+            doc = ezdxf.new("R2010")
+            msp = doc.modelspace()
+            msp.add_line((0.0, 0.0), (160.0, 0.0))
+            msp.add_line((160.0, 0.0), (160.0, 90.0))
+            msp.add_line((160.0, 90.0), (0.0, 90.0))
+            msp.add_line((0.0, 90.0), (0.0, 0.0))
+            msp.add_circle((80.0, 45.0), 18.0)
+            msp.add_text("其余 Ra6.3", dxfattribs={"height": 3.5, "insert": (15.0, 12.0)})
+            msp.add_text("倒置文字", dxfattribs={"height": 3.5, "insert": (60.0, 70.0), "rotation": 180.0})
+            doc.saveas(str(dxf_p))
+
+            rep = gb_audit.audit_dxf(str(dxf_p))
+            codes = {it["code"] for it in rep["issues"]}
+            self.assertIn("DXF_TEXT_INVERTED", codes)
+            self.assertIn("ROUGHNESS_OLD_STANDARD", codes)
+
+            txt_zh = gb_audit._format_report_text(rep, lang="zh")
+            txt_en = gb_audit._format_report_text(rep, lang="en")
+            self.assertIn("[必交交付提醒]", txt_zh)
+            self.assertIn("[DELIVERABLE TIP]", txt_en)
+
+            out_path = gb_audit.render_dxf_audit_overlay(str(dxf_p), rep, str(ov_p), lang="zh")
+            self.assertEqual(Path(out_path).resolve(), ov_p.resolve())
+            self.assertTrue(ov_p.is_file() and ov_p.stat().st_size > 2000)
+            with Image.open(ov_p) as im_ov:
+                self.assertGreaterEqual(im_ov.width, 900)
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-X",
+                    "utf8",
+                    str(SCRIPTS_DIR / "gb_audit.py"),
+                    str(dxf_p),
+                    "--overlay-out",
+                    str(ov_cli_p),
+                    "--json",
+                    "--lang",
+                    "zh",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            cli_rep = json.loads(proc.stdout)
+            self.assertEqual(Path(cli_rep["audit_png"]).resolve(), ov_cli_p.resolve())
+            self.assertTrue(ov_cli_p.is_file() and ov_cli_p.stat().st_size > 2000)
+
+    def test_package_exports_render_dxf_audit_overlay(self) -> None:
+        pkg = _import_as_package()
+        self.assertTrue(callable(getattr(pkg, "render_dxf_audit_overlay")))
+
+    def test_gdt_leader_horizontal_side_exit_and_invalid_side_audit(self) -> None:
+        import gb_audit
+        from gb_drawing_kit import GBDrawingSheet
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            ok_pdf = tmp_dir / "gdt_side_ok.pdf"
+            bad_pdf = tmp_dir / "gdt_side_bad.pdf"
+
+            # 1. box_origin 横向覆盖 arrow_pt.x 时，add_gdt_frame 应自动水平避让并从侧壁引出
+            s_ok = GBDrawingSheet("A3", gb_strict_margin=True)
+            s_ok.draw_border_and_title_block(title="GDT侧壁引出正例", material="45", style="compact")
+            s_ok.draw_polyline([(90.0, 120.0), (210.0, 120.0), (210.0, 180.0), (90.0, 180.0)], closed=True, kind="visible")
+            s_ok.add_gdt_frame(
+                box_origin=(140.0, 200.0),
+                symbol="flatness",
+                tol_text="0.02",
+                arrow_pt=(150.0, 180.0),
+            )
+            s_ok.save(str(ok_pdf), audit=False)
+            rep_ok = gb_audit.audit_pdf(str(ok_pdf))
+            ok_codes = {it["code"] for it in rep_ok["issues"]}
+            self.assertNotIn("GDT_LEADER_INVALID_SIDE", ok_codes)
+
+            # 2. 手工从水平框格底边直出细实线时，audit_pdf 必须检出 GDT_LEADER_INVALID_SIDE
+            s_bad = GBDrawingSheet("A3", gb_strict_margin=True)
+            s_bad.draw_border_and_title_block(title="GDT底边引出反例", material="45", style="compact")
+            s_bad.draw_polyline([(90.0, 120.0), (210.0, 120.0), (210.0, 180.0), (90.0, 180.0)], closed=True, kind="visible")
+            s_bad.add_gdt_frame(
+                box_origin=(140.0, 200.0),
+                symbol="flatness",
+                tol_text="0.02",
+            )
+            s_bad.draw_line((152.0, 200.0), (152.0, 180.0), kind="thin", zorder=5)
+            s_bad._draw_arrow((152.0, 180.0), (0.0, -1.0))
+            s_bad.save(str(bad_pdf), audit=False)
+            rep_bad = gb_audit.audit_pdf(str(bad_pdf))
+            bad_codes = {it["code"] for it in rep_bad["issues"]}
+            self.assertIn("GDT_LEADER_INVALID_SIDE", bad_codes)
+
+    def test_narrow_linear_dim_extends_line_and_floating_dim_audit(self) -> None:
+        import gb_audit
+        from gb_drawing_kit import GBDrawingSheet
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            ok_pdf = tmp_dir / "narrow_dim_ok.pdf"
+            bad_pdf = tmp_dir / "floating_dim_bad.pdf"
+
+            # 1. 窄跨距线性尺寸自动延伸尺寸线承托文字，不触发 FLOATING_DIM_TEXT
+            s_ok = GBDrawingSheet("A3", gb_strict_margin=True)
+            s_ok.draw_border_and_title_block(title="窄尺寸延线正例", material="45", style="compact")
+            s_ok.draw_polyline([(100.0, 120.0), (180.0, 120.0), (180.0, 170.0), (100.0, 170.0)], closed=True, kind="visible")
+            s_ok.add_linear_dim(
+                (140.0, 170.0),
+                (143.0, 170.0),
+                offset=12.0,
+                text="3",
+                tol_upper="+0.14",
+                tol_lower="0",
+                tol_parens=False,
+                narrow_text_side="right",
+            )
+            s_ok.save(str(ok_pdf), audit=False)
+            rep_ok = gb_audit.audit_pdf(str(ok_pdf))
+            ok_codes = {it["code"] for it in rep_ok["issues"]}
+            self.assertNotIn("FLOATING_DIM_TEXT", ok_codes)
+
+            # 2. 无承托尺寸线的悬空尺寸数字必须被检出 FLOATING_DIM_TEXT
+            s_bad = GBDrawingSheet("A3", gb_strict_margin=True)
+            s_bad.draw_border_and_title_block(title="悬空尺寸反例", material="45", style="compact")
+            s_bad.draw_polyline([(100.0, 120.0), (180.0, 120.0), (180.0, 170.0), (100.0, 170.0)], closed=True, kind="visible")
+            s_bad._text(158.0, 185.0, "21.5", size_pt=8.4, ha="center", va="center", zorder=9)
+            s_bad.save(str(bad_pdf), audit=False)
+            rep_bad = gb_audit.audit_pdf(str(bad_pdf))
+            bad_codes = {it["code"] for it in rep_bad["issues"]}
+            self.assertIn("FLOATING_DIM_TEXT", bad_codes)
+
+    def test_roughness_line_collision_audit(self) -> None:
+        import gb_audit
+        from gb_drawing_kit import GBDrawingSheet
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_pdf = Path(tmp) / "roughness_collision_bad.pdf"
+            sheet = GBDrawingSheet("A3", gb_strict_margin=True)
+            sheet.draw_border_and_title_block(title="粗糙度压线反例", material="45", style="compact")
+            sheet.draw_polyline([(100.0, 120.0), (200.0, 120.0), (200.0, 170.0), (100.0, 170.0)], closed=True, kind="visible")
+            sheet.add_roughness((140.0, 170.0), "Ra 1.6")
+            # 绘制一条横穿粗糙度延伸横线的无关尺寸界线
+            sheet.draw_line((146.0, 170.0), (146.0, 195.0), kind="thin", zorder=5)
+            sheet.save(str(bad_pdf), audit=False)
+            rep = gb_audit.audit_pdf(str(bad_pdf))
+            codes = {it["code"] for it in rep["issues"]}
+            self.assertIn("ROUGHNESS_LINE_COLLISION", codes)
+
 
 if __name__ == "__main__":
     unittest.main()

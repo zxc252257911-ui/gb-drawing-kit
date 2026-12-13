@@ -516,6 +516,11 @@ AUDIT_RULE_I18N: dict[str, dict[str, str]] = {
         "en": "Excessive Dim Offset",
         "en_detail": "Annotation is placed too far from the measured contour; keep first tier 7-10 mm from edge.",
     },
+    "FLOATING_DIM_TEXT": {
+        "zh": "尺寸数字悬空脱离",
+        "en": "Floating Dimension Text",
+        "en_detail": "Dimension text lacks an underlying dimension line or horizontal leader shelf within clearance.",
+    },
     "FONT_GLYPH_MISSING": {
         "zh": "字体缺字/方框",
         "en": "Missing Font Glyph",
@@ -531,6 +536,11 @@ AUDIT_RULE_I18N: dict[str, dict[str, str]] = {
         "en": "Garbled Text",
         "en_detail": "Replacement or tofu glyph detected; enable unicode_minus=False and Type42 embedding.",
     },
+    "GDT_ARROW_PARALLEL_TO_SURFACE": {
+        "zh": "公差箭头平行于表面",
+        "en": "GD&T Arrow Parallel to Surface",
+        "en_detail": "GD&T leader arrow must point normal to the toleranced surface or its extension line, not parallel along it.",
+    },
     "GDT_FORM_WITH_DATUM": {
         "zh": "形状公差错带基准",
         "en": "Form Tol With Datum",
@@ -545,6 +555,11 @@ AUDIT_RULE_I18N: dict[str, dict[str, str]] = {
         "zh": "几何公差误加Φ",
         "en": "Invalid Φ Prefix in GD&T",
         "en_detail": "Planar/runout/symmetry/cylindricity/roundness tolerance zone must not carry a Φ prefix.",
+    },
+    "GDT_LEADER_INVALID_SIDE": {
+        "zh": "公差框指引线出边错误",
+        "en": "Invalid GD&T Leader Exit Side",
+        "en_detail": "Horizontal GD&T frames must exit horizontally from left/right ends; vertical frames from top/bottom ends.",
     },
     "GDT_MISSING_DATUM": {
         "zh": "几何公差缺基准",
@@ -640,6 +655,11 @@ AUDIT_RULE_I18N: dict[str, dict[str, str]] = {
         "zh": "附加粗糙度参数单用",
         "en": "Aux Roughness Alone",
         "en_detail": "Auxiliary parameters (Rsm/Rmr) cannot be used alone; pair with Ra or Rz.",
+    },
+    "ROUGHNESS_LINE_COLLISION": {
+        "zh": "粗糙度符号压线碰撞",
+        "en": "Roughness Symbol Collision",
+        "en_detail": "Unrelated dimension extension or leader line cuts across the surface roughness symbol or shelf.",
     },
     "ROUGHNESS_MISSING_RA": {
         "zh": "粗糙度漏写Ra",
@@ -1103,6 +1123,9 @@ def _check_text_line_collisions(
 
     for sp in spans:
         txt = sp["stripped"]
+        if sp["size_pt"] <= 5.8 and len(txt) <= 1:
+            # 跳过圆圈修正符内部字母 (M/L/E/P/R)
+            continue
         if len(txt) <= 1 and txt in ("(", ")", "—", "-", "Ⅰ", "Ⅱ", "Ⅲ", "A", "B", "C", "D"):
             # 单字符基准字母或圆括号通常紧贴方框/基线，放宽检测
             continue
@@ -1113,9 +1136,9 @@ def _check_text_line_collisions(
 
         # 竖排文本与横排文本分别向内缩核心框，避免表格线/尺寸基线贴边误报
         is_vert = abs(sp["dir"][1]) > 0.7
-        pad_x = max(0.35, (0.24 * w) if is_vert else (0.14 * w))
-        pad_y = max(0.35, (0.14 * h) if is_vert else (0.24 * h))
-        if w - 2 * pad_x <= 0.4 or h - 2 * pad_y <= 0.4:
+        pad_x = max(0.38, (0.28 * w) if is_vert else (0.18 * w))
+        pad_y = max(0.38, (0.18 * h) if is_vert else (0.28 * h))
+        if w - 2 * pad_x <= 0.45 or h - 2 * pad_y <= 0.45:
             continue
         core = (x0 + pad_x, y0 + pad_y, x1 - pad_x, y1 - pad_y)
 
@@ -1128,7 +1151,11 @@ def _check_text_line_collisions(
         max_mask_idx = max((m["draw_idx"] for m in covering_masks), default=-1)
 
         hit_thick = 0
-        hit_thin = 0
+        hit_thin_cross = 0
+        hit_thin_all = 0
+        ux_d, uy_d = sp["dir"]
+        d_norm = math.hypot(ux_d, uy_d) or 1.0
+        ux_d, uy_d = ux_d / d_norm, uy_d / d_norm
         for seg in border_segs:
             sb = seg["bbox"]
             if sb[2] < core[0] or sb[0] > core[2] or sb[3] < core[1] or sb[1] > core[3]:
@@ -1140,7 +1167,13 @@ def _check_text_line_collisions(
                 if seg["width_mm"] >= 0.36:
                     hit_thick += 1
                 else:
-                    hit_thin += 1
+                    hit_thin_all += 1
+                    sdx = seg["p2"][0] - seg["p1"][0]
+                    sdy = seg["p2"][1] - seg["p1"][1]
+                    slen = max(1e-6, seg["length"])
+                    cos_t = abs((sdx * ux_d + sdy * uy_d) / slen)
+                    if cos_t < 0.85:
+                        hit_thin_cross += 1
 
         if hit_thick > 0:
             issues.append(_make_issue(
@@ -1151,13 +1184,22 @@ def _check_text_line_collisions(
                 bbox_mm=sp["bbox"],
                 suggestion="将文字移出轮廓线外，或启用 clear_bg=True 白底遮挡",
             ))
-        elif hit_thin >= 2:
-            # 单条细线贴擦可能是尺寸基线或引线，>=2 条细线穿过才提示风险
+        elif hit_thin_cross >= 1:
+            issues.append(_make_issue(
+                "TEXT_LINE_COLLISION",
+                "WARN",
+                "collision",
+                f"细实线/界线/引线横穿文字（{hit_thin_cross} 处）：'{txt}'",
+                bbox_mm=sp["bbox"],
+                suggestion="调整标注位置或延伸尺寸线避开界线与引线",
+            ))
+        elif hit_thin_all >= 2:
+            # 两条及以上平行细线穿过才提示风险
             issues.append(_make_issue(
                 "TEXT_LINE_COLLISION",
                 "INFO",
                 "collision",
-                f"多条细线/剖面线穿过文字（{hit_thin} 处）：'{txt}'",
+                f"多条细线/剖面线穿过文字（{hit_thin_all} 处）：'{txt}'",
                 bbox_mm=sp["bbox"],
                 suggestion="在剖面线或中心线区域启用 clear_bg=True 或移至空白区",
             ))
@@ -1298,6 +1340,7 @@ def _check_roughness_and_text_dir(spans: list[dict], segments: list[dict], w_mm:
                 "shelf_segs": shelf_segs,
                 "shelf_indices": shelf_indices,
                 "has_remove_bar": has_remove_bar,
+                "own_segs": {id(s1), id(s2)},
                 "bbox": (
                     min(shared[0], short_end[0], long_end[0]),
                     min(shared[1], short_end[1], long_end[1]),
@@ -1425,6 +1468,68 @@ def _check_roughness_and_text_dir(spans: list[dict], segments: list[dict], w_mm:
                     bbox_mm=sp["bbox"],
                     suggestion=f"按 GB/T 131-2006 必须写为 'Ra {txt}'，不可省略参数代号",
                 ))
+
+        # 检查无关图线是否横穿粗糙度 V 臂内部或横切水平延伸横线
+        sym_own_ids = set(sym.get("own_segs") or ())
+        apex_pt = sym["apex"]
+        long_end_pt = sym["long_end"]
+        short_end_pt = sym["short_end"]
+        mid_long_pt = (0.5 * (apex_pt[0] + long_end_pt[0]), 0.5 * (apex_pt[1] + long_end_pt[1]))
+        v_tri_cx = (apex_pt[0] + short_end_pt[0] + long_end_pt[0]) / 3.0
+        v_tri_cy = (apex_pt[1] + short_end_pt[1] + long_end_pt[1]) / 3.0
+        colliding_seg_hit = False
+        check_zones: list[tuple[float, float, float, float]] = [
+            (
+                v_tri_cx - 1.2,
+                v_tri_cy - 1.2,
+                v_tri_cx + 1.2,
+                v_tri_cy + 1.2,
+            )
+        ]
+        for sa_s, sb_s in sym["shelf_segs"]:
+            if abs(sa_s[1] - sb_s[1]) <= 0.35:
+                s_y = 0.5 * (sa_s[1] + sb_s[1])
+                sx_lo, sx_hi = min(sa_s[0], sb_s[0]), max(sa_s[0], sb_s[0])
+                if sx_hi - sx_lo > 2.4:
+                    check_zones.append((sx_lo + 0.8, s_y - 1.0, sx_hi - 0.8, s_y + 1.0))
+
+        for seg in segments:
+            if id(seg) in sym_own_ids or seg["kind"] != "solid" or seg["length"] < 3.0:
+                continue
+            # 排除自身去除材料封顶线、自身延长线、自身指引折线及连接长臂的圆圈/延伸线
+            if (
+                _pt_dist(seg["p1"], apex_pt) <= 0.55
+                or _pt_dist(seg["p2"], apex_pt) <= 0.55
+                or _pt_dist(seg["p1"], long_end_pt) <= 0.55
+                or _pt_dist(seg["p2"], long_end_pt) <= 0.55
+                or _pt_dist(seg["p1"], short_end_pt) <= 0.55
+                or _pt_dist(seg["p2"], short_end_pt) <= 0.55
+                or _pt_dist(seg["p1"], mid_long_pt) <= 0.55
+                or _pt_dist(seg["p2"], mid_long_pt) <= 0.55
+            ):
+                continue
+            # 排除以点/线端点落在表面上的底边贴靠轮廓线（仅检测真正穿过符号核心或横切横线的线段）
+            for cz in check_zones:
+                if _seg_intersects_rect(seg["p1"], seg["p2"], cz):
+                    # 若线段恰为与横线共线的同一水平面线，跳过
+                    if abs(seg["p1"][1] - seg["p2"][1]) <= 0.25 and abs(0.5 * (seg["p1"][1] + seg["p2"][1]) - 0.5 * (cz[1] + cz[3])) <= 0.35:
+                        continue
+                    # 若为底面粗实线且仅擦及 V 尖所在水平线下方，跳过
+                    if min(seg["p1"][1], seg["p2"][1]) <= apex_pt[1] + 0.15 and max(seg["p1"][1], seg["p2"][1]) <= apex_pt[1] + 0.15:
+                        continue
+                    colliding_seg_hit = True
+                    break
+            if colliding_seg_hit:
+                break
+        if colliding_seg_hit:
+            issues.append(_make_issue(
+                "ROUGHNESS_LINE_COLLISION",
+                "WARN",
+                "collision",
+                "粗糙度符号或延伸横线被无关图线（尺寸界线/引线）穿越碰撞",
+                bbox_mm=sym["bbox"],
+                suggestion="改用带箭头指引线引出至空白区标注，或微调粗糙度落点避开界线",
+            ))
 
         # 检查附加评定参数 Rsm / Rmr 是否单独使用（未配高度参数 Ra/Rz 等）
         if shelf_below_spans:
@@ -1656,11 +1761,11 @@ def _check_linetypes_and_hatch(
     # 剖面线识别与倾角/筋板风险检查
     diag_thin = []
     for s in segments:
-        if s["kind"] == "solid" and 0.14 <= s["width_mm"] <= 0.30 and 1.2 <= s["length"] <= 120.0:
+        if s["kind"] == "solid" and 0.14 <= s["width_mm"] <= 0.30 and 2.2 <= s["length"] <= 120.0:
             dx = s["p2"][0] - s["p1"][0]
             dy = s["p2"][1] - s["p1"][1]
             ang = math.degrees(math.atan2(dy, dx)) % 180.0
-            # 排除水平/竖直线段及非常短线段
+            # 排除水平/竖直线段及非常短线段（<2.2mm 的波浪截断线微段不计入剖面线）
             if 10.0 <= ang <= 80.0 or 100.0 <= ang <= 170.0:
                 diag_thin.append((s, ang))
 
@@ -2145,6 +2250,230 @@ def _check_semantic_consistency(
                 suggestion="GB/T 1182-2018 仅空间轴线/中心线的位置度、同轴度、轴线平行度/垂直度等圆柱公差带可加 Φ；平面/圆度/圆柱度/对称度/跳动禁加 Φ",
             ))
 
+    # 1.75 几何公差框格指引线出边方向 & 端面箭头方向校验（GB/T 1182-2018）
+    def _merge_gdt_frames(boxes: list[tuple[float, float, float, float]], mode: str) -> list[tuple[float, float, float, float]]:
+        if not boxes:
+            return []
+        uniq: list[tuple[float, float, float, float]] = []
+        for b in boxes:
+            if not any(abs(b[0] - u[0]) < 0.4 and abs(b[1] - u[1]) < 0.4 and abs(b[2] - u[2]) < 0.4 and abs(b[3] - u[3]) < 0.4 for u in uniq):
+                uniq.append(b)
+        used = [False] * len(uniq)
+        merged: list[tuple[float, float, float, float]] = []
+        for i, b in enumerate(uniq):
+            if used[i]:
+                continue
+            used[i] = True
+            cur = list(b)
+            changed = True
+            while changed:
+                changed = False
+                for j, o in enumerate(uniq):
+                    if used[j]:
+                        continue
+                    if mode == "h":
+                        same_span = abs(cur[0] - o[0]) <= 0.8 and abs(cur[2] - o[2]) <= 0.8
+                        touch = abs(cur[1] - o[3]) <= 0.8 or abs(o[1] - cur[3]) <= 0.8
+                    else:
+                        same_span = abs(cur[1] - o[1]) <= 0.8 and abs(cur[3] - o[3]) <= 0.8
+                        touch = abs(cur[0] - o[2]) <= 0.8 or abs(o[0] - cur[2]) <= 0.8
+                    if same_span and touch:
+                        cur = [min(cur[0], o[0]), min(cur[1], o[1]), max(cur[2], o[2]), max(cur[3], o[3])]
+                        used[j] = True
+                        changed = True
+            merged.append((cur[0], cur[1], cur[2], cur[3]))
+        return merged
+
+    merged_h_frames = _merge_gdt_frames([r["rect"] for r in gdt_rows_info if r["orient"] == "h"], "h")
+    merged_v_frames = _merge_gdt_frames([r["rect"] for r in gdt_rows_info if r["orient"] == "v"], "v")
+    thick_outline_segs = [s for s in segments if s["kind"] == "solid" and s["width_mm"] >= 0.36 and s["length"] >= 2.0]
+
+    # 识别可能贴在框格顶边的 60° 粗糙度 V 形线段（成对呈 ~60° 夹角且两臂长比 ~2:1），避免误报顶边引线
+    thin_solid_segs = [s for s in segments if s["kind"] == "solid" and 0.14 <= s["width_mm"] <= 0.36 and s["length"] >= 0.9]
+    top_rough_seg_ids: set[int] = set()
+    for fb in merged_h_frames:
+        fx0, fy0, fx1, fy1 = fb
+        cand_r = [
+            s for s in thin_solid_segs
+            if fx0 - 1.0 <= min(s["p1"][0], s["p2"][0]) and max(s["p1"][0], s["p2"][0]) <= fx1 + 12.0
+            and fy1 - 0.5 <= min(s["p1"][1], s["p2"][1]) and max(s["p1"][1], s["p2"][1]) <= fy1 + 9.0
+            and 2.0 <= s["length"] <= 12.0
+        ]
+        for idx_a in range(len(cand_r)):
+            for idx_b in range(idx_a + 1, len(cand_r)):
+                sa, sb = cand_r[idx_a], cand_r[idx_b]
+                for a1, b1 in ((sa["p1"], sa["p2"]), (sa["p2"], sa["p1"])):
+                    for a2, b2 in ((sb["p1"], sb["p2"]), (sb["p2"], sb["p1"])):
+                        if _pt_dist(a1, a2) <= 0.45 and abs(a1[1] - fy1) <= 0.65:
+                            l1, l2 = _pt_dist(a1, b1), _pt_dist(a2, b2)
+                            if min(l1, l2) >= 2.0 and 1.65 <= max(l1, l2) / min(l1, l2) <= 2.45:
+                                v1 = (b1[0] - a1[0], b1[1] - a1[1])
+                                v2 = (b2[0] - a2[0], b2[1] - a2[1])
+                                c_ang = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2)))
+                                if 52.0 <= math.degrees(math.acos(c_ang)) <= 68.0:
+                                    top_rough_seg_ids.add(id(sa))
+                                    top_rough_seg_ids.add(id(sb))
+
+    def _trace_leader_chain(start_pt: tuple[float, float], first_seg: dict) -> list[tuple[tuple[float, float], tuple[float, float], dict]]:
+        chain: list[tuple[tuple[float, float], tuple[float, float], dict]] = []
+        used_ids = {id(first_seg)}
+        cur_seg = first_seg
+        cur_p = start_pt
+        for _ in range(5):
+            other_p = cur_seg["p2"] if _pt_dist(cur_p, cur_seg["p1"]) <= _pt_dist(cur_p, cur_seg["p2"]) else cur_seg["p1"]
+            chain.append((cur_p, other_p, cur_seg))
+            cands = []
+            for s in thin_solid_segs:
+                if id(s) in used_ids or id(s) in top_rough_seg_ids:
+                    continue
+                if _pt_dist(other_p, s["p1"]) <= 0.45 or _pt_dist(other_p, s["p2"]) <= 0.45:
+                    if s["length"] >= 1.8:
+                        cands.append(s)
+            if len(cands) != 1:
+                break
+            cur_seg = cands[0]
+            used_ids.add(id(cur_seg))
+            cur_p = other_p
+        return chain
+
+    def _check_frame_leaders(fb: tuple[float, float, float, float], orient: str) -> None:
+        fx0, fy0, fx1, fy1 = fb
+        bad_reported = False
+        exiting_chains: list[list[tuple[tuple[float, float], tuple[float, float], dict]]] = []
+
+        for s in thin_solid_segs:
+            if id(s) in top_rough_seg_ids or s["length"] < 1.2:
+                continue
+            p1, p2 = s["p1"], s["p2"]
+            # 跳过完全落在框内的格线/符号线段
+            if (fx0 - 0.35 <= p1[0] <= fx1 + 0.35 and fy0 - 0.35 <= p1[1] <= fy1 + 0.35) and (
+                fx0 - 0.35 <= p2[0] <= fx1 + 0.35 and fy0 - 0.35 <= p2[1] <= fy1 + 0.35
+            ):
+                continue
+
+            if orient == "h":
+                # 1) 顶/底边内部引出或穿过（含从白底框背后垂直/斜穿出的指引线）
+                p_in, p_out = None, None
+                for pa, pb in ((p1, p2), (p2, p1)):
+                    in_x_band = (fx0 + 0.55) <= pa[0] <= (fx1 - 0.55)
+                    near_top = abs(pa[1] - fy1) <= 0.55 and pb[1] > fy1 + 0.9
+                    near_bot = abs(pa[1] - fy0) <= 0.55 and pb[1] < fy0 - 0.9
+                    cross_top = (fy0 - 0.3 <= pa[1] <= fy1 - 0.2) and pb[1] > fy1 + 0.9 and in_x_band
+                    cross_bot = (fy0 + 0.2 <= pa[1] <= fy1 + 0.3) and pb[1] < fy0 - 0.9 and in_x_band
+                    if in_x_band and (near_top or near_bot or cross_top or cross_bot):
+                        p_in, p_out = pa, pb
+                        break
+                if p_in is not None and not bad_reported:
+                    bad_reported = True
+                    issues.append(_make_issue(
+                        "GDT_LEADER_INVALID_SIDE",
+                        "ERROR",
+                        "standard",
+                        "水平形位公差框格指引线从顶边或底边引出，违反 GB/T 1182-2018",
+                        bbox_mm=fb,
+                        suggestion="水平框格指引线必须从左侧或右侧端面中点水平引出短横线后再折向被测要素",
+                    ))
+                    continue
+
+                # 2) 左/右侧端面引出检查（要求水平短横线，禁止斜拉出框）
+                for pa, pb in ((p1, p2), (p2, p1)):
+                    at_left = abs(pa[0] - fx0) <= 0.55 and (fy0 + 0.3) <= pa[1] <= (fy1 - 0.3) and pb[0] < fx0 - 0.8
+                    at_right = abs(pa[0] - fx1) <= 0.55 and (fy0 + 0.3) <= pa[1] <= (fy1 - 0.3) and pb[0] > fx1 + 0.8
+                    if at_left or at_right:
+                        dx_s = abs(pb[0] - pa[0])
+                        dy_s = abs(pb[1] - pa[1])
+                        if dy_s / max(1e-6, math.hypot(dx_s, dy_s)) > 0.22 and not bad_reported:
+                            bad_reported = True
+                            issues.append(_make_issue(
+                                "GDT_LEADER_INVALID_SIDE",
+                                "ERROR",
+                                "standard",
+                                "水平形位公差框格端面直接斜拉引出，缺少水平短横线",
+                                bbox_mm=fb,
+                                suggestion="离开框格端面的第一段引线必须水平（对齐框格行中点），然后再转折指向被测要素",
+                            ))
+                        else:
+                            exiting_chains.append(_trace_leader_chain(pa, s))
+                        break
+            else:
+                # 竖排框：禁止从左/右长侧边引出
+                hit_side = False
+                for pa, pb in ((p1, p2), (p2, p1)):
+                    in_y_band = (fy0 + 0.55) <= pa[1] <= (fy1 - 0.55)
+                    near_l = abs(pa[0] - fx0) <= 0.55 and pb[0] < fx0 - 0.9
+                    near_r = abs(pa[0] - fx1) <= 0.55 and pb[0] > fx1 + 0.9
+                    if in_y_band and (near_l or near_r):
+                        hit_side = True
+                        break
+                if hit_side and not bad_reported:
+                    bad_reported = True
+                    issues.append(_make_issue(
+                        "GDT_LEADER_INVALID_SIDE",
+                        "ERROR",
+                        "standard",
+                        "竖排形位公差框格指引线从左右长侧边引出，违反 GB/T 1182-2018",
+                        bbox_mm=fb,
+                        suggestion="竖排框格指引线必须从底端或顶端中点竖直引出短线后再折向被测要素",
+                    ))
+                    continue
+                for pa, pb in ((p1, p2), (p2, p1)):
+                    at_bot = abs(pa[1] - fy0) <= 0.55 and (fx0 + 0.3) <= pa[0] <= (fx1 - 0.3) and pb[1] < fy0 - 0.8
+                    at_top = abs(pa[1] - fy1) <= 0.55 and (fx0 + 0.3) <= pa[0] <= (fx1 - 0.3) and pb[1] > fy1 + 0.8
+                    if at_bot or at_top:
+                        exiting_chains.append(_trace_leader_chain(pa, s))
+                        break
+
+        # 3) 对平面/端面方向或形状公差核查箭头是否平行于被测轮廓面（而非垂直指向表面/延长线）
+        matching_rows = [
+            r for r in gdt_rows_info
+            if r["orient"] == orient
+            and r["rect"][0] >= fx0 - 0.8 and r["rect"][2] <= fx1 + 0.8
+            and r["rect"][1] >= fy0 - 0.8 and r["rect"][3] <= fy1 + 0.8
+        ]
+        if not any((not r["has_dia"]) and r["symbol"] in ("perpendicularity", "parallelism", "flatness") for r in matching_rows):
+            return
+        for chain in exiting_chains:
+            if not chain:
+                continue
+            p_prev, tip_pt, last_seg = chain[-1]
+            adx, ady = tip_pt[0] - p_prev[0], tip_pt[1] - p_prev[1]
+            alen = math.hypot(adx, ady)
+            if alen < 1.5:
+                continue
+            aux, auy = adx / alen, ady / alen
+            # 检查 tip_pt 附近是否存在正交轮廓或延长线（若垂直落在一条线段的中间或延长线上则合法）
+            has_ortho_target = any(
+                id(seg) != id(last_seg)
+                and seg["kind"] == "solid"
+                and seg["length"] >= 2.5
+                and _point_to_seg_dist(tip_pt, seg["p1"], seg["p2"]) <= 0.65
+                and abs(((seg["p2"][0] - seg["p1"][0]) * aux + (seg["p2"][1] - seg["p1"][1]) * auy) / max(1e-6, seg["length"])) <= 0.45
+                for seg in segments
+            )
+            if has_ortho_target:
+                continue
+            # 检查末端是否几乎平行且共线地刺入某个粗实线轮廓端点（如竖直箭头指竖直轴肩阶梯线）
+            parallel_surface_hit = any(
+                _point_to_seg_dist(tip_pt, oseg["p1"], oseg["p2"]) <= 0.65
+                and abs(((oseg["p2"][0] - oseg["p1"][0]) * aux + (oseg["p2"][1] - oseg["p1"][1]) * auy) / max(1e-6, oseg["length"])) >= 0.96
+                for oseg in thick_outline_segs
+            )
+            if parallel_surface_hit:
+                issues.append(_make_issue(
+                    "GDT_ARROW_PARALLEL_TO_SURFACE",
+                    "WARN",
+                    "standard",
+                    "端面/平面几何公差指引线箭头平行于被测表面（应垂直指向表面或其延长线）",
+                    bbox_mm=(tip_pt[0] - 3.5, tip_pt[1] - 3.5, tip_pt[0] + 3.5, tip_pt[1] + 3.5),
+                    suggestion="从被测端面引出细实线延长线，使公差框格箭头垂直指到该延长线上",
+                ))
+                break
+
+    for fb in merged_h_frames:
+        _check_frame_leaders(fb, "h")
+    for fb in merged_v_frames:
+        _check_frame_leaders(fb, "v")
+
     # 1.8 材料牌号与铸件工艺一致性 & 盲螺孔底深校验
     tb_rect = (inner_rect[2] - 186.0, inner_rect[1], inner_rect[2], inner_rect[1] + 62.0) if inner_rect is not None else None
     issues.extend(_check_material_process_conflict([(sp["stripped"], sp["bbox"]) for sp in spans], title_block_rect=tb_rect))
@@ -2325,19 +2654,58 @@ def _check_annotation_ergonomics(
                 suggestion="改用更紧凑的国标图幅（如 A3）或适当放大视图比例，避免文字偏小与界线畸长",
             ))
 
+    # 识别结构化参数表/明细栏/孔表区域（表头下方的网格矩阵）及 GD&T/基准框格区域，免除标注偏移与悬空尺寸误报
+    table_rects: list[tuple[float, float, float, float]] = []
+    for sp in spans:
+        st = sp["stripped"]
+        if any(k in st for k in ("参数表", "明细栏", "孔表")) or st in ("参数", "代号", "数值"):
+            tx0, ty0, tx1, ty1 = sp["bbox"]
+            # 寻找包裹该标题的封闭矩形或网格线范围
+            near_hs = [s for s in segments if s["kind"] == "solid" and abs(s["p1"][1] - s["p2"][1]) < 0.3 and min(s["p1"][0], s["p2"][0]) <= tx0 + 5.0 and max(s["p1"][0], s["p2"][0]) >= tx1 - 5.0 and min(s["p1"][1], s["p2"][1]) <= ty1 + 6.0 and max(s["p1"][1], s["p2"][1]) >= ty0 - 150.0]
+            near_vs = [s for s in segments if s["kind"] == "solid" and abs(s["p1"][0] - s["p2"][0]) < 0.3 and min(s["p1"][1], s["p2"][1]) <= ty0 + 4.0 and max(s["p1"][1], s["p2"][1]) >= ty0 - 10.0]
+            if near_hs:
+                rx0 = min(min(s["p1"][0], s["p2"][0]) for s in near_hs)
+                rx1 = max(max(s["p1"][0], s["p2"][0]) for s in near_hs)
+                ry0 = min(min(s["p1"][1], s["p2"][1]) for s in near_hs)
+                ry1 = max(max(s["p1"][1], s["p2"][1]) for s in near_hs)
+                if rx1 - rx0 >= 40.0 and ry1 - ry0 >= 18.0:
+                    table_rects.append((rx0 - 1.0, ry0 - 1.0, rx1 + 1.0, ry1 + 1.0))
+
+    # 识别形位公差/基准矩形框内部区域（避免框内 0.025/A 等跳过或误报）
+    gdt_cell_rects: list[tuple[float, float, float, float]] = []
+    _hs_box = [s for s in segments if s["kind"] == "solid" and abs(s["p1"][1] - s["p2"][1]) < 0.15 and 4.5 <= s["length"] <= 80.0]
+    _vs_box = [s for s in segments if s["kind"] == "solid" and abs(s["p1"][0] - s["p2"][0]) < 0.15 and 4.5 <= s["length"] <= 80.0]
+    for vs in _vs_box:
+        vx = 0.5 * (vs["p1"][0] + vs["p2"][0])
+        vy0, vy1 = min(vs["p1"][1], vs["p2"][1]), max(vs["p1"][1], vs["p2"][1])
+        ths = [h for h in _hs_box if abs(0.5 * (h["p1"][1] + h["p2"][1]) - vy1) < 0.25 and min(h["p1"][0], h["p2"][0]) - 0.3 <= vx <= max(h["p1"][0], h["p2"][0]) + 0.3]
+        bhs = [h for h in _hs_box if abs(0.5 * (h["p1"][1] + h["p2"][1]) - vy0) < 0.25 and min(h["p1"][0], h["p2"][0]) - 0.3 <= vx <= max(h["p1"][0], h["p2"][0]) + 0.3]
+        if ths and bhs:
+            hx0 = max(min(ths[0]["p1"][0], ths[0]["p2"][0]), min(bhs[0]["p1"][0], bhs[0]["p2"][0]))
+            hx1 = min(max(ths[0]["p1"][0], ths[0]["p2"][0]), max(bhs[0]["p1"][0], bhs[0]["p2"][0]))
+            if hx1 - hx0 >= 4.5 and vy1 - vy0 >= 4.5:
+                gdt_cell_rects.append((hx0 - 0.4, vy0 - 0.4, hx1 + 0.4, vy1 + 0.4))
+
+    def _in_table_zone(cx: float, cy: float) -> bool:
+        return any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in table_rects)
+
+    def _in_gdt_or_datum_box(cx: float, cy: float) -> bool:
+        return any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in gdt_cell_rects)
+
     # 识别技术要求/说明长文本 block，免除尺寸距离/拥挤误报
     long_blocks = {
         sp["block_id"]
         for sp in spans
         if len(sp["stripped"]) >= 16
-        or any(ch in sp["stripped"] for ch in ("。", "、", "：", "技术要求"))
+        or re.match(r"^\d+\.\s*[\u4e00-\u9fff]", sp["stripped"])
+        or any(ch in sp["stripped"] for ch in ("。", "、", "：", "；", "技术要求"))
     }
 
     # 筛选图形区标注短文本（尺寸/公差/粗糙度数值）
     graphic_dim_spans: list[dict] = []
     for sp in spans:
         cx, cy = sp["center"]
-        if _in_title_block(cx, cy) or _in_general_roughness(cx, cy):
+        if _in_title_block(cx, cy) or _in_general_roughness(cx, cy) or _in_table_zone(cx, cy):
             continue
         if sp["block_id"] in long_blocks:
             continue
@@ -2356,6 +2724,13 @@ def _check_annotation_ergonomics(
                 continue
             # 跳过孤立的公差小字（跟随主尺寸报告即可）
             if sp["size_pt"] <= 6.2 and (txt.startswith("+") or txt.startswith("-") or txt == "0"):
+                continue
+            # 跳过比例标题 (2:1 / 5:1)、带角度分秒文本以及 GD&T/基准框格内部文字
+            if (
+                re.match(r"^\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?$", txt)
+                or any(ch in txt for ch in ("°", "′", "″"))
+                or _in_gdt_or_datum_box(sp["center"][0], sp["center"][1])
+            ):
                 continue
             cx, cy = sp["center"]
             min_d = min(_point_to_seg_dist((cx, cy), s["p1"], s["p2"]) for s in part_thick_segs)
@@ -2380,6 +2755,57 @@ def _check_annotation_ergonomics(
                     bbox_mm=sp["bbox"],
                     suggestion="检查是否跨层外抛或选错视图；优先紧贴端面内小外大排列，或就近标于端视图/内腔",
                 ))
+
+    # 规则 B2：悬空尺寸数字检测（检查主尺寸文字旁是否有尺寸线或水平引出横线承托）
+    thin_support_segs = [
+        s for s in segments
+        if s["kind"] == "solid" and 0.12 <= s["width_mm"] <= 0.36 and s["length"] >= 3.5
+    ]
+    _dim_main_re = re.compile(
+        r"^(?:\d+\s*[×xX]\s*)?(?:S?[Φφ]|S?R|C|M|□)?\d+(?:\.\d+)?(?:[A-Za-z]{1,2}\d{1,2})?(?:±\d+(?:\.\d+)?)?(?:\s*EQS)?$"
+    )
+    for sp in graphic_dim_spans:
+        txt = sp["stripped"]
+        cx, cy = sp["center"]
+        if sp["size_pt"] <= 6.8 or _in_gdt_or_datum_box(cx, cy):
+            continue
+        if re.match(r"^\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?$", txt):
+            continue
+        if any(ch in txt for ch in ("°", "′", "″", "Ra", "Rz", "GB/T")):
+            continue
+        if not _dim_main_re.match(txt):
+            continue
+        ux_t, uy_t = sp["dir"]
+        dn = math.hypot(ux_t, uy_t) or 1.0
+        ux_t, uy_t = ux_t / dn, uy_t / dn
+        nx_t, ny_t = -uy_t, ux_t
+        has_support = False
+        for seg in thin_support_segs:
+            sdx = seg["p2"][0] - seg["p1"][0]
+            sdy = seg["p2"][1] - seg["p1"][1]
+            sln = seg["length"]
+            # 与文字阅读方向大致平行
+            if abs((sdx * ux_t + sdy * uy_t) / sln) < 0.88:
+                continue
+            p1_l = ((seg["p1"][0] - cx) * ux_t + (seg["p1"][1] - cy) * uy_t, (seg["p1"][0] - cx) * nx_t + (seg["p1"][1] - cy) * ny_t)
+            p2_l = ((seg["p2"][0] - cx) * ux_t + (seg["p2"][1] - cy) * uy_t, (seg["p2"][0] - cx) * nx_t + (seg["p2"][1] - cy) * ny_t)
+            perp_d = 0.5 * abs(p1_l[1] + p2_l[1])
+            if perp_d > 5.0:
+                continue
+            u_lo, u_hi = min(p1_l[0], p2_l[0]), max(p1_l[0], p2_l[0])
+            # 线段在文字阅读轴上的投影覆盖文字中心附近
+            if u_lo <= 1.5 and u_hi >= -1.5:
+                has_support = True
+                break
+        if not has_support:
+            issues.append(_make_issue(
+                "FLOATING_DIM_TEXT",
+                "WARN",
+                "layout",
+                f"尺寸数字悬空脱离（下方/侧面未检测到尺寸线或水平引出横线承托）：'{txt}'",
+                bbox_mm=sp["bbox"],
+                suggestion="使用 add_linear_dim / add_vertical_diameter_dim 自动延伸尺寸线，勿仅用 text_shift 将文字移出尺寸线外",
+            ))
 
     # 规则 C：图形区标注重叠风险（间距 < 0.6 mm 的过密拥挤）
     pad = 0.30
@@ -2747,33 +3173,64 @@ def _rects_overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int], p
     return not (a[2] + pad <= b[0] or b[2] + pad <= a[0] or a[3] + pad <= b[1] or b[3] + pad <= a[1])
 
 
-def render_audit_overlay(
-    pdf_path: str,
-    report: dict[str, Any],
-    out_png_path: str,
-    dpi: int = 200,
-    page_index: int | None = None,
+def _resolve_issue_pixel_box(
+    it: dict[str, Any],
+    w_px: int,
+    h_px: int,
+    *,
+    mm_bounds: tuple[float, float, float, float] | None = None,
+    mm_y_up: bool = True,
+) -> tuple[int, int, int, int] | None:
+    """按 bbox_mm -> bbox_norm -> bbox_px 优先级将 issue 框换算为图像像素坐标 (x0, y0, x1, y1)。"""
+    bb = it.get("bbox_mm")
+    if bb and len(bb) == 4 and mm_bounds is not None:
+        xmin, ymin, xmax, ymax = mm_bounds
+        span_x = max(1e-6, xmax - xmin)
+        span_y = max(1e-6, ymax - ymin)
+        px_per_mm_x = w_px / span_x
+        px_per_mm_y = h_px / span_y
+        pad_mm = 1.2
+        x0 = max(0, int((float(bb[0]) - xmin - pad_mm) * px_per_mm_x))
+        x1 = min(w_px - 1, int((float(bb[2]) - xmin + pad_mm) * px_per_mm_x))
+        if mm_y_up:
+            y0 = max(0, int((ymax - float(bb[3]) - pad_mm) * px_per_mm_y))
+            y1 = min(h_px - 1, int((ymax - float(bb[1]) + pad_mm) * px_per_mm_y))
+        else:
+            y0 = max(0, int((float(bb[1]) - ymin - pad_mm) * px_per_mm_y))
+            y1 = min(h_px - 1, int((float(bb[3]) - ymin + pad_mm) * px_per_mm_y))
+    else:
+        bn = it.get("bbox_norm")
+        bp = it.get("bbox_px")
+        if bn and len(bn) == 4:
+            x0 = max(2, int(round(float(bn[0]) * w_px)))
+            y0 = max(2, int(round(float(bn[1]) * h_px)))
+            x1 = min(w_px - 2, int(round(float(bn[2]) * w_px)))
+            y1 = min(h_px - 2, int(round(float(bn[3]) * h_px)))
+        elif bp and len(bp) == 4:
+            x0 = max(2, int(round(float(bp[0]))))
+            y0 = max(2, int(round(float(bp[1]))))
+            x1 = min(w_px - 2, int(round(float(bp[2]))))
+            y1 = min(h_px - 2, int(round(float(bp[3]))))
+        else:
+            return None
+
+    if x1 <= x0:
+        x1 = min(w_px - 2, x0 + 14)
+    if y1 <= y0:
+        y1 = min(h_px - 2, y0 + 14)
+    return (x0, y0, x1, y1)
+
+
+def _draw_overlay_boxes_on_image(
+    img: Image.Image,
+    items: list[tuple[int, dict[str, Any], tuple[int, int, int, int]]],
+    *,
     lang: str = "zh",
-) -> str:
-    """将审图检出结果用红/橙/蓝框与双语标签绘制到渲染图上（支持自动防截断与防重叠避让）。"""
-    doc = pymupdf.open(str(Path(pdf_path).resolve()))
-    issues_all = report.get("issues", [])
-    if page_index is None:
-        first_page = next((int(it.get("page", 1)) - 1 for it in issues_all if it.get("bbox_mm")), 0)
-        page_index = max(0, min(len(doc) - 1, first_page))
-    page = doc[page_index]
-    w_mm = float(page.rect.width) * PT_TO_MM
-    h_mm = float(page.rect.height) * PT_TO_MM
-
-    zoom = dpi / 72.0
-    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
-    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-    doc.close()
-
+    font_size: int = 18,
+) -> Image.Image:
+    """在图像上绘制红/橙/蓝问题框与防重叠中文/双语标签（含 2px 牵引连线）。"""
     draw = ImageDraw.Draw(img)
-    px_per_mm_x = pix.width / w_mm
-    px_per_mm_y = pix.height / h_mm
-
+    w_px, h_px = img.size
     color_map = {
         "ERROR": (220, 38, 38),
         "WARN": (234, 88, 12),
@@ -2783,36 +3240,23 @@ def render_audit_overlay(
     try:
         overlay_fp = find_gb_font_path("overlay")
         if overlay_fp is not None:
-            font = ImageFont.truetype(str(overlay_fp), size=max(15, int(dpi * 0.085)))
+            font = ImageFont.truetype(str(overlay_fp), size=max(15, int(font_size)))
         else:
             font = ImageFont.load_default()
     except Exception:
         font = ImageFont.load_default()
 
-    target_page_no = page_index + 1
-    page_items: list[tuple[int, dict[str, Any], tuple[int, int, int, int]]] = []
-    for idx, it in enumerate(issues_all, start=1):
-        if it.get("page", 1) != target_page_no:
-            continue
-        bb = it.get("bbox_mm")
-        if not bb:
-            continue
-        x0 = max(0, int((bb[0] - 1.2) * px_per_mm_x))
-        x1 = min(pix.width - 1, int((bb[2] + 1.2) * px_per_mm_x))
-        y0 = max(0, int((h_mm - bb[3] - 1.2) * px_per_mm_y))
-        y1 = min(pix.height - 1, int((h_mm - bb[1] + 1.2) * px_per_mm_y))
-        page_items.append((idx, it, (x0, y0, x1, y1)))
-
-    issue_boxes = [box for _, _, box in page_items]
+    issue_boxes = [box for _, _, box in items]
     placed_pills: list[tuple[int, int, int, int]] = []
     pad_x, pad_y = 6, 3
 
-    for idx, it, box in page_items:
+    for idx, it, box in items:
         x0, y0, x1, y1 = box
-        col = color_map.get(it["severity"], (220, 38, 38))
+        col = color_map.get(str(it.get("severity", "WARN")).upper(), (220, 38, 38))
         draw.rectangle([x0, y0, x1, y1], outline=col, width=3)
 
-        tag = f"#{idx} {format_rule_label(it['code'], lang=lang)}"
+        suffix = str(it.get("label_suffix") or "").strip()
+        tag = f"#{idx} {format_rule_label(str(it.get('code', '')), lang=lang)}" + (f" ({suffix})" if suffix else "")
         tb = draw.textbbox((0, 0), tag, font=font)
         tw = max(1, tb[2] - tb[0])
         th = max(1, tb[3] - tb[1])
@@ -2837,8 +3281,8 @@ def render_audit_overlay(
         chosen: tuple[int, int, int, int] | None = None
         fallback_non_pill: tuple[int, int, int, int] | None = None
         for cx, cy in candidates:
-            px0 = max(2, min(pix.width - pw - 2, cx))
-            py0 = max(2, min(pix.height - ph - 2, cy))
+            px0 = max(2, min(w_px - pw - 2, cx))
+            py0 = max(2, min(h_px - ph - 2, cy))
             rect = (px0, py0, px0 + pw, py0 + ph)
             if any(_rects_overlap(rect, p, pad=2) for p in placed_pills):
                 continue
@@ -2850,10 +3294,10 @@ def render_audit_overlay(
 
         if chosen is None:
             chosen = fallback_non_pill or (
-                max(2, min(pix.width - pw - 2, x0)),
-                max(2, min(pix.height - ph - 2, y0 - ph - 2)),
-                max(2, min(pix.width - pw - 2, x0)) + pw,
-                max(2, min(pix.height - ph - 2, y0 - ph - 2)) + ph,
+                max(2, min(w_px - pw - 2, x0)),
+                max(2, min(h_px - ph - 2, y0 - ph - 2)),
+                max(2, min(w_px - pw - 2, x0)) + pw,
+                max(2, min(h_px - ph - 2, y0 - ph - 2)) + ph,
             )
 
         placed_pills.append(chosen)
@@ -2869,9 +3313,258 @@ def render_audit_overlay(
         draw.rectangle([px0, py0, px1, py1], fill=col)
         draw.text((px0 + pad_x - tb[0], py0 + pad_y - tb[1]), tag, fill=(255, 255, 255), font=font)
 
+    return img
+
+
+def render_audit_overlay(
+    pdf_path: str,
+    report: dict[str, Any],
+    out_png_path: str,
+    dpi: int = 200,
+    page_index: int | None = None,
+    lang: str = "zh",
+) -> str:
+    """将审图检出结果用红/橙/蓝框与双语标签绘制到 PDF 渲染图上（支持 bbox_mm 与外部 bbox_norm/bbox_px 合并）。"""
+    doc = pymupdf.open(str(Path(pdf_path).resolve()))
+    issues_all = report.get("issues", [])
+    if page_index is None:
+        first_page = next(
+            (
+                int(it.get("page", 1)) - 1
+                for it in issues_all
+                if it.get("bbox_mm") or it.get("bbox_norm") or it.get("bbox_px")
+            ),
+            0,
+        )
+        page_index = max(0, min(len(doc) - 1, first_page))
+    page = doc[page_index]
+    w_mm = float(page.rect.width) * PT_TO_MM
+    h_mm = float(page.rect.height) * PT_TO_MM
+
+    zoom = dpi / 72.0
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+    doc.close()
+
+    target_page_no = page_index + 1
+    page_items: list[tuple[int, dict[str, Any], tuple[int, int, int, int]]] = []
+    for idx, it in enumerate(issues_all, start=1):
+        if int(it.get("page", 1)) != target_page_no:
+            continue
+        box = _resolve_issue_pixel_box(
+            it,
+            pix.width,
+            pix.height,
+            mm_bounds=(0.0, 0.0, w_mm, h_mm),
+            mm_y_up=True,
+        )
+        if box is not None:
+            page_items.append((idx, it, box))
+
+    _draw_overlay_boxes_on_image(
+        img,
+        page_items,
+        lang=lang,
+        font_size=max(15, int(dpi * 0.085)),
+    )
+
     out = Path(out_png_path).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(str(out))
+    return str(out)
+
+
+def render_dxf_audit_overlay(
+    dxf_path: str,
+    report: dict[str, Any],
+    out_png_path: str,
+    dpi: int = 200,
+    lang: str = "zh",
+) -> str:
+    """将 DXF 审图检出结果（含外部 --issues-json 视觉项）绘制为带红/橙/蓝框的 PNG 批注图。"""
+    import io
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.collections import LineCollection
+    from matplotlib.figure import Figure
+    from matplotlib.font_manager import FontProperties
+
+    path = Path(dxf_path).resolve()
+    doc = ezdxf.readfile(str(path))
+    msp = doc.modelspace()
+
+    segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    texts: list[tuple[str, float, float, float, float]] = []
+    all_pts: list[tuple[float, float]] = []
+
+    def _add_pt(x: float, y: float) -> bool:
+        if math.isfinite(x) and math.isfinite(y):
+            all_pts.append((x, y))
+            return True
+        return False
+
+    def _add_seg(x1: float, y1: float, x2: float, y2: float) -> None:
+        if _add_pt(x1, y1) and _add_pt(x2, y2):
+            segments.append(((x1, y1), (x2, y2)))
+
+    for ent in iter_flat_entities(msp):
+        etype = ent.dxftype()
+        if etype == "LINE":
+            _add_seg(float(ent.dxf.start.x), float(ent.dxf.start.y), float(ent.dxf.end.x), float(ent.dxf.end.y))
+        elif etype in ("LWPOLYLINE", "POLYLINE"):
+            try:
+                pts_raw = (
+                    [(float(p[0]), float(p[1])) for p in ent.get_points("xy")]
+                    if etype == "LWPOLYLINE"
+                    else [(float(v.dxf.location.x), float(v.dxf.location.y)) for v in ent.vertices]
+                )
+            except Exception:
+                pts_raw = []
+            if len(pts_raw) >= 2:
+                for i in range(len(pts_raw) - 1):
+                    _add_seg(pts_raw[i][0], pts_raw[i][1], pts_raw[i + 1][0], pts_raw[i + 1][1])
+                if bool(getattr(ent, "closed", False)):
+                    _add_seg(pts_raw[-1][0], pts_raw[-1][1], pts_raw[0][0], pts_raw[0][1])
+            elif len(pts_raw) == 1:
+                _add_pt(pts_raw[0][0], pts_raw[0][1])
+        elif etype == "CIRCLE":
+            cx, cy = float(ent.dxf.center.x), float(ent.dxf.center.y)
+            r = float(ent.dxf.radius)
+            if math.isfinite(r) and r > 0.0:
+                n_seg = 64
+                pts_c = [
+                    (cx + r * math.cos(2.0 * math.pi * k / n_seg), cy + r * math.sin(2.0 * math.pi * k / n_seg))
+                    for k in range(n_seg + 1)
+                ]
+                for i in range(n_seg):
+                    _add_seg(pts_c[i][0], pts_c[i][1], pts_c[i + 1][0], pts_c[i + 1][1])
+        elif etype == "ARC":
+            cx, cy = float(ent.dxf.center.x), float(ent.dxf.center.y)
+            r = float(ent.dxf.radius)
+            a0 = float(ent.dxf.start_angle)
+            a1 = float(ent.dxf.end_angle)
+            if a1 <= a0:
+                a1 += 360.0
+            if math.isfinite(r) and r > 0.0:
+                n_seg = max(12, int(math.ceil((a1 - a0) / 6.0)))
+                pts_a = [
+                    (
+                        cx + r * math.cos(math.radians(a0 + (a1 - a0) * k / n_seg)),
+                        cy + r * math.sin(math.radians(a0 + (a1 - a0) * k / n_seg)),
+                    )
+                    for k in range(n_seg + 1)
+                ]
+                for i in range(n_seg):
+                    _add_seg(pts_a[i][0], pts_a[i][1], pts_a[i + 1][0], pts_a[i + 1][1])
+        elif etype in ("ELLIPSE", "SPLINE"):
+            try:
+                pts_f = [(float(p.x), float(p.y)) for p in ent.flattening(0.5)]
+                for i in range(len(pts_f) - 1):
+                    _add_seg(pts_f[i][0], pts_f[i][1], pts_f[i + 1][0], pts_f[i + 1][1])
+            except Exception:
+                pass
+        elif etype in ("TEXT", "MTEXT"):
+            try:
+                raw_txt = ent.plain_text() if etype == "MTEXT" else str(ent.dxf.text)
+            except Exception:
+                raw_txt = str(getattr(ent.dxf, "text", ""))
+            txt = raw_txt.strip()
+            if not txt:
+                continue
+            ins = getattr(ent.dxf, "insert", None)
+            ix = float(ins.x) if ins is not None else 0.0
+            iy = float(ins.y) if ins is not None else 0.0
+            rot = float(getattr(ent.dxf, "rotation", 0.0)) % 360.0
+            h_txt = float(getattr(ent.dxf, "height", getattr(ent.dxf, "char_height", 3.5)) or 3.5)
+            if _add_pt(ix, iy):
+                texts.append((txt, ix, iy, rot, h_txt))
+
+    issues_all = report.get("issues", [])
+    for it in issues_all:
+        bb = it.get("bbox_mm")
+        if bb and len(bb) == 4:
+            _add_pt(float(bb[0]), float(bb[1]))
+            _add_pt(float(bb[2]), float(bb[3]))
+
+    if all_pts:
+        min_x = min(p[0] for p in all_pts)
+        max_x = max(p[0] for p in all_pts)
+        min_y = min(p[1] for p in all_pts)
+        max_y = max(p[1] for p in all_pts)
+    else:
+        min_x, min_y, max_x, max_y = 0.0, 0.0, 297.0, 210.0
+
+    span_x = max(20.0, max_x - min_x)
+    span_y = max(20.0, max_y - min_y)
+    pad_x_mm = max(4.0, span_x * 0.03)
+    pad_y_mm = max(4.0, span_y * 0.03)
+    xmin_p = min_x - pad_x_mm
+    xmax_p = max_x + pad_x_mm
+    ymin_p = min_y - pad_y_mm
+    ymax_p = max_y + pad_y_mm
+    view_w = max(1e-3, xmax_p - xmin_p)
+    view_h = max(1e-3, ymax_p - ymin_p)
+
+    if view_w >= view_h:
+        w_px = 2200
+        h_px = max(900, int(round(w_px * (view_h / view_w))))
+    else:
+        h_px = 2200
+        w_px = max(900, int(round(h_px * (view_w / view_h))))
+
+    fig = Figure(figsize=(w_px / dpi, h_px / dpi), dpi=dpi, facecolor="white")
+    ax = fig.add_axes([0.0, 0.0, 1.0, 1.0], facecolor="white")
+    ax.set_xlim(xmin_p, xmax_p)
+    ax.set_ylim(ymin_p, ymax_p)
+    ax.axis("off")
+
+    if segments:
+        ax.add_collection(LineCollection(segments, colors="#111827", linewidths=0.9))
+
+    draw_fp = find_gb_font_path("drawing")
+    font_prop = FontProperties(fname=str(draw_fp)) if draw_fp is not None else None
+    px_per_mm_y = h_px / view_h
+    for txt, ix, iy, rot, h_txt in texts:
+        pt_size = max(5.0, min(22.0, h_txt * px_per_mm_y * (72.0 / dpi) * 0.9))
+        kw: dict[str, Any] = {
+            "fontsize": pt_size,
+            "rotation": rot,
+            "color": "#111827",
+            "ha": "left",
+            "va": "bottom",
+        }
+        if font_prop is not None:
+            kw["fontproperties"] = font_prop
+        ax.text(ix, iy, txt, **kw)
+
+    buf = io.BytesIO()
+    FigureCanvasAgg(fig).print_png(buf)
+    buf.seek(0)
+    with Image.open(buf) as rendered:
+        img = rendered.convert("RGB")
+
+    real_w, real_h = img.size
+    items: list[tuple[int, dict[str, Any], tuple[int, int, int, int]]] = []
+    for idx, it in enumerate(issues_all, start=1):
+        box = _resolve_issue_pixel_box(
+            it,
+            real_w,
+            real_h,
+            mm_bounds=(xmin_p, ymin_p, xmax_p, ymax_p),
+            mm_y_up=True,
+        )
+        if box is not None:
+            items.append((idx, it, box))
+
+    _draw_overlay_boxes_on_image(
+        img,
+        items,
+        lang=lang,
+        font_size=max(18, int(round(real_w * 0.011))),
+    )
+
+    out = Path(out_png_path).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(str(out), format="PNG")
     return str(out)
 
 
@@ -2907,6 +3600,31 @@ def _format_report_text(rep: dict[str, Any], lang: str = "zh") -> str:
             lines.append(f"  -> Generated {cnt} zoomed audit tiles (incl. 90-deg rotated vertical dims): {rep['tiles_dir']}")
         else:
             lines.append(f"  -> 已生成 {cnt} 张高清放大审图切片（含90°旋正竖排尺寸）: {rep['tiles_dir']}")
+    if rep.get("audit_png"):
+        if mode == "en":
+            lines.append(f"  -> Saved annotated overlay PNG: {rep['audit_png']}")
+        else:
+            lines.append(f"  -> 已输出红橙蓝错误批注图: {rep['audit_png']}")
+    elif rep.get("file") and rep.get("issues") and rep.get("file_type") in ("pdf", "dxf", "image", "scanned_pdf"):
+        stem = Path(str(rep["file"])).stem
+        if rep.get("file_type") in ("image", "scanned_pdf"):
+            if mode == "en":
+                lines.append(
+                    f'  -> [DELIVERABLE REQUIRED] Annotated overlay PNG not generated yet. After visual audit, run with --issues-json "<issues.json>" --overlay-out "{stem}_audit.png".'
+                )
+            else:
+                lines.append(
+                    f'  -> [必交交付提醒] 尚未生成红橙蓝错误批注图！审图任务交付前请将检出项写入临时 JSON 并执行 --issues-json "<issues.json>" --overlay-out "{stem}_审图批注.png" 输出批注图。'
+                )
+        else:
+            if mode == "en":
+                lines.append(
+                    f'  -> [DELIVERABLE TIP] Annotated overlay PNG not generated yet. Pass --overlay-out "{stem}_audit.png" (optionally with --issues-json) to export highlighted boxes.'
+                )
+            else:
+                lines.append(
+                    f'  -> [必交交付提醒] 尚未生成红橙蓝错误批注图！若当前为审图交付任务，请追加 --overlay-out "{stem}_审图批注.png"（可叠加 --issues-json 合并人工精审项）输出批注图。'
+                )
     return "\n".join(lines)
 
 
@@ -2914,7 +3632,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="GB/T 机械工程图 3.0 双轨自动审图引擎（矢量 PDF/DXF + 图片/扫描件混合审图）")
     parser.add_argument("files", nargs="*", help="待检查的 .pdf / .dxf / 图片（.png/.jpg/.webp/.bmp/.tif）文件路径")
     parser.add_argument("--json", action="store_true", help="输出结构化 JSON")
-    parser.add_argument("--annotate-dir", default=None, help="为存在检出项的 PDF 生成红橙蓝标框 PNG（若输入为图片且未指定 --tiles-dir，则自动切图到该目录下）")
+    parser.add_argument("--annotate-dir", default=None, help="为存在检出项的 PDF/DXF 生成红橙蓝标框 PNG（若输入为图片且未指定 --tiles-dir，则自动切图到该目录下）")
     parser.add_argument("--tiles-dir", default=None, help="为图片或扫描 PDF 导出 7 张高清局部放大切片目录")
     parser.add_argument("--vlm", action="store_true", help="对图片/扫描件启用 OpenAI 兼容多模态 VLM 联合审图（需配置 GB_AUDIT_VLM_API_KEY 或 OPENAI_API_KEY）")
     parser.add_argument("--vlm-model", default=None, help="可选 VLM 模型名（如 gpt-4o / qwen-vl-max）")
@@ -2924,8 +3642,8 @@ def main() -> int:
     parser.add_argument("--sections", nargs="+", default=None, help="配合 --check-texts 使用，检查剖切字母（如 A—A B—B）是否与基准冲突")
     parser.add_argument("--datums", nargs="+", default=None, help="配合 --check-texts 使用，指定图面基准字母（如 A B C）")
     parser.add_argument("--check-keyway", action="append", default=None, help="按 GB/T 1095-2003 核验键槽，格式如 d=25,b=8,h=21.5,tol=0.2（可多次传入）")
-    parser.add_argument("--issues-json", default=None, help="为图片/扫描件传入含 bbox_norm 或 bbox_px 坐标的审图 JSON，叠加绘制红橙蓝错误标注图")
-    parser.add_argument("--overlay-out", default=None, help="位图/扫描件红橙蓝错误标注图输出 PNG 路径")
+    parser.add_argument("--issues-json", default=None, help="传入含 bbox_norm / bbox_px / bbox_mm 坐标的审图 JSON（支持 PDF/DXF/图片/扫描件叠加绘制红橙蓝错误批注图）")
+    parser.add_argument("--overlay-out", default=None, help="红橙蓝错误批注图输出 PNG 路径（支持 PDF/DXF/图片/扫描件）")
     parser.add_argument("--lang", choices=("zh", "en", "both"), default="zh", help="报告与批注图语言（默认 zh）")
     parser.add_argument("--strict", action="store_true", help="若任一文件或核验项存在 ERROR 则返回非零退出码 1")
     args = parser.parse_args()
@@ -3016,12 +3734,20 @@ def main() -> int:
             print(f"[ERROR] {exc}", file=sys.stderr)
             return 2
 
-        if external_issues and rep.get("file_type") in ("image", "scanned_pdf"):
-            merged = [
-                it for it in rep["issues"]
-                if it["code"] != "RASTER_INPUT_NEEDS_VISUAL_AUDIT"
-            ]
-            merged.extend(external_issues)
+        ftype = rep.get("file_type")
+        if external_issues and ftype in ("pdf", "dxf", "image", "scanned_pdf"):
+            if ftype in ("image", "scanned_pdf"):
+                merged = [
+                    it for it in rep["issues"]
+                    if it["code"] != "RASTER_INPUT_NEEDS_VISUAL_AUDIT"
+                ]
+            else:
+                merged = list(rep["issues"])
+            for ext_item in external_issues:
+                item_copy = dict(ext_item)
+                if ftype == "pdf" and "page" not in item_copy:
+                    item_copy["page"] = 1
+                merged.append(item_copy)
             rep["issues"] = merged
             rep["summary"]["errors"] = sum(1 for it in merged if it["severity"] == "ERROR")
             rep["summary"]["warnings"] = sum(1 for it in merged if it["severity"] == "WARN")
@@ -3036,9 +3762,11 @@ def main() -> int:
             out_overlay_target = str(Path(args.annotate_dir) / (p.stem + "_audit.png"))
 
         if out_overlay_target and rep["issues"]:
-            if rep["file_type"] == "pdf":
+            if ftype == "pdf":
                 rep["audit_png"] = render_audit_overlay(f, rep, out_overlay_target, lang=args.lang)
-            elif rep["file_type"] in ("image", "scanned_pdf") and any(
+            elif ftype == "dxf":
+                rep["audit_png"] = render_dxf_audit_overlay(f, rep, out_overlay_target, lang=args.lang)
+            elif ftype in ("image", "scanned_pdf") and any(
                 it.get("bbox_norm") or it.get("bbox_px") for it in rep["issues"]
             ):
                 rep["audit_png"] = img_mod.render_image_audit_overlay(

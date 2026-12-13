@@ -8,7 +8,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-58-orange)
+![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-62-orange)
 ![Agent Skill](https://img.shields.io/badge/AI%20Agent%20Skill-Ready-purple)
 
 </div>
@@ -19,12 +19,12 @@
 
 ## Visual Preview
 
-| Parametric Vector Output (`ERROR = 0`) | Automated Audit Overlay (`--lang en`) |
+| Parametric Vector Output (`ERROR = 0`) | Automated Audit Overlay (Red / Orange / Blue) |
 | :---: | :---: |
-| ![Stepped Shaft Drawing Example](examples/assets/stepped_shaft_demo.png) | ![English Audit Overlay Example](examples/assets/audit_negative_overlay_en.png) |
-| Pure-Python single-call export to Type42 vector PDF, 300 DPI PNG, and layered AutoCAD R2010 DXF | Flags outdated GB/T years, `4-Φ10`, mismatched ISO limit deviations, missing `Ra`, `HB` vs `HBW`, and steel/casting note conflicts |
+| ![Worm Shaft GB/T Drawing Example](examples/assets/worm_drawing_preview.png) | ![Worm Shaft Annotated Audit Overlay](examples/assets/worm_audit_overlay_preview.png) |
+| Pure-Python single-call export to Type42 vector PDF, 300 DPI PNG, and layered AutoCAD R2010 DXF (parameter table, broken-out section, keyway section & 5:1 detail) | Detects inverted roughness labels, text-line collisions, redundant detail leaders, dimension syntax errors, and datum refinements (Red=ERROR / Orange=WARN / Blue=INFO) |
 
-> Need Chinese or side-by-side labels? Pass `--lang zh` (see [Chinese overlay](examples/assets/audit_negative_overlay_zh.png)) or `--lang both`.
+> Need English or side-by-side labels? Pass `--lang en` (see [English overlay demo](examples/assets/audit_negative_overlay_en.png)) or `--lang both`.
 
 ---
 
@@ -37,7 +37,7 @@
 - **Bonus Geometry Kernel**: [scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) uses only `numpy` to compute exact convex-polyhedron B-Rep cutter geometry via `GB/T 12204-1990` orthogonal reference planes and exports **ISO 10303-21 STEP AP214** (`MANIFOLD_SOLID_BREP`) files.
 
 ### 2. CAD-Agnostic GB/T Drawing Auditor (`gb-audit`)
-- **Vector PDF / DXF Verification**: Works offline on exports from **SolidWorks, AutoCAD, CAXA, ZWCAD, Creo, or FreeCAD** across **58** rules: `GB/T 1800.2-2020` limit deviation arithmetic, 40+ superseded standard years, `4-Φ10` vs `4×Φ10`, plain-hole vs thread tolerances, `HBW` hardness, wrought-steel vs casting conflicts, GD&T consistency (no datums on form tolerances, `Φ` prefix rules, undefined datum refs, hierarchy, datum/section letter clashes), and layout collisions (text overlap, text-line collision, upside-down text, `30°` forbidden zone, 60° roughness V-symbols, hatch angles, border overflows, and missing font glyphs).
+- **Vector PDF / DXF Verification**: Works offline on exports from **SolidWorks, AutoCAD, CAXA, ZWCAD, Creo, or FreeCAD** across **62** rules: `GB/T 1800.2-2020` limit deviation arithmetic, 40+ superseded standard years, `4-Φ10` vs `4×Φ10`, plain-hole vs thread tolerances, `HBW` hardness, wrought-steel vs casting conflicts, GD&T consistency (no datums on form tolerances, `Φ` prefix rules, undefined datum refs, hierarchy, datum/section letter clashes), and layout collisions (text overlap, text-line collision, upside-down text, `30°` forbidden zone, 60° roughness V-symbols, hatch angles, border overflows, and missing font glyphs).
 - **Dual-Track Photo, Screenshot & Scanned PDF Support**: Accepts `.png`/`.jpg`/`.webp` photos, screenshots, and image-only PDFs—running image quality pre-checks, generating 7 zoomed audit tiles (`--tiles-dir`, including a 90°-rotated strip for vertical tolerances), verifying specs deterministically via `--check-texts`/`--check-keyway`, rendering non-overlapping red/orange/blue boxes via `--issues-json`/`--overlay-out`, or running optional OpenAI-compatible `--vlm` inspection.
 - **CI & Bilingual Ready**: Supports `--lang zh|en|both`, `--strict` (non-zero exit on `ERROR`), `--json`, and `--annotate-dir`.
 
@@ -156,10 +156,10 @@ Load the repository into Claude Code, Cursor, Codex, or Antigravity (or referenc
 
 ---
 
-## Complete List of 58 Audit Rules
+## Complete List of 62 Audit Rules
 
 <details>
-<summary>Expand all 58 rule codes (<code>--lang zh | en | both</code>)</summary>
+<summary>Expand all 62 rule codes (<code>--lang zh | en | both</code>)</summary>
 
 | # | Code | English (`en`) | Chinese (`zh`) |
 | :---: | :--- | :--- | :--- |
@@ -221,6 +221,10 @@ Load the repository into Claude Code, Cursor, Codex, or Antigravity (or referenc
 | 56 | `KEYWAY_SPEC_MISMATCH` | Keyway Spec Mismatch | 键槽尺寸或公差不符 |
 | 57 | `RASTER_INPUT_NEEDS_VISUAL_AUDIT` | Raster Hybrid Audit Mode | 位图转入混合审图 |
 | 58 | `PROJECTION_SYMBOL_ERROR` | Wrong Projection Symbol | 投影符号方向错误 |
+| 59 | `FLOATING_DIM_TEXT` | Floating Dimension Text | 尺寸数字悬空脱离 |
+| 60 | `GDT_ARROW_PARALLEL_TO_SURFACE` | GD&T Arrow Parallel to Surface | 公差箭头平行于表面 |
+| 61 | `GDT_LEADER_INVALID_SIDE` | Invalid GD&T Leader Exit Side | 公差框指引线出边错误 |
+| 62 | `ROUGHNESS_LINE_COLLISION` | Roughness Symbol Collision | 粗糙度符号压线碰撞 |
 
 </details>
 

@@ -1777,48 +1777,77 @@ class GBDrawingSheet:
                     self.draw_line(s_pt, e_pt, kind="thin", zorder=4)
 
             span = math.hypot(d2[0] - d1[0], d2[1] - d1[1])
-            mx = (d1[0] + d2[0]) * 0.5 + text_shift[0]
-            my = (d1[1] + d2[1]) * 0.5 + text_shift[1]
+            shift_along = float(text_shift[0]) * ux + float(text_shift[1]) * uy
+            shift_perp = -float(text_shift[0]) * uy + float(text_shift[1]) * ux
+            mx = (d1[0] + d2[0]) * 0.5 + float(text_shift[0])
+            my = (d1[1] + d2[1]) * 0.5 + float(text_shift[1])
+            arrow_len = 3.2
+            explicit_outside = (
+                abs(shift_along) > 0.5 * max(0.0, span - est_total_w) + 1.2
+                or narrow_text_side in ("left", "right")
+            )
+
             if sa_side == "start":
                 d2_ext = (d2[0] + ux * 4.0, d2[1] + uy * 4.0)
-                self.draw_line(d1, d2_ext, kind="thin", zorder=5)
+                s_min = min(0.0, (mx - d1[0]) * ux + (my - d1[1]) * uy - 0.5 * est_total_w - 1.0)
+                s_max = max(span + 4.0, (mx - d1[0]) * ux + (my - d1[1]) * uy + 0.5 * est_total_w + 1.0)
+                self.draw_line((d1[0] + ux * s_min, d1[1] + uy * s_min), (d1[0] + ux * s_max, d1[1] + uy * s_max), kind="thin", zorder=5)
                 self._draw_arrow(d1, (-ux, -uy))
             elif sa_side == "end":
-                d1_ext = (d1[0] - ux * 4.0, d1[1] - uy * 4.0)
-                self.draw_line(d1_ext, d2, kind="thin", zorder=5)
+                s_min = min(-4.0, (mx - d1[0]) * ux + (my - d1[1]) * uy - 0.5 * est_total_w - 1.0)
+                s_max = max(span, (mx - d1[0]) * ux + (my - d1[1]) * uy + 0.5 * est_total_w + 1.0)
+                self.draw_line((d1[0] + ux * s_min, d1[1] + uy * s_min), (d1[0] + ux * s_max, d1[1] + uy * s_max), kind="thin", zorder=5)
                 self._draw_arrow(d2, (ux, uy))
-            elif span >= 7.5:
+            elif (not explicit_outside) and span >= max(7.5, est_total_w + 2.0 * arrow_len + 0.8):
+                # 态 1：宽跨距内标（内向箭头 + 文字居中）
                 self.draw_line(d1, d2, kind="thin", zorder=5)
                 self._draw_arrow(d1, (-ux, -uy))
                 self._draw_arrow(d2, (ux, uy))
-            else:
-                tail = 3.2
+            elif (
+                (not explicit_outside)
+                and narrow_text_side != "outside"
+                and span >= est_total_w + 1.3
+            ):
+                # 态 2：中窄跨距（文字放在界线内，箭头外置向内指）
+                tail = 4.5
                 p_tail_a = (d1[0] - ux * tail, d1[1] - uy * tail)
                 p_tail_b = (d2[0] + ux * tail, d2[1] + uy * tail)
-                need_outside = (
-                    narrow_text_side != "center"
-                    and abs(float(text_shift[0])) < 1e-5
-                    and abs(float(text_shift[1])) < 1e-5
-                    and est_total_w > max(0.5, span - 1.2)
-                )
-                if need_outside:
-                    side_sgn = -1.0 if narrow_text_side == "left" else 1.0
-                    ext_len = tail + est_total_w + 3.0
-                    if side_sgn > 0:
-                        p_far = (d2[0] + ax_u * ext_len, d2[1] + ay_u * ext_len)
-                        self.draw_line(p_tail_a, d2, kind="thin", zorder=5)
-                        self.draw_line(d2, p_far, kind="thin", zorder=5)
-                        mx = d2[0] + ax_u * (tail + 1.5 + est_total_w * 0.5)
-                        my = d2[1] + ay_u * (tail + 1.5 + est_total_w * 0.5)
-                    else:
-                        p_far = (d1[0] - ax_u * ext_len, d1[1] - ay_u * ext_len)
-                        self.draw_line(p_far, p_tail_b, kind="thin", zorder=5)
-                        mx = d1[0] - ax_u * (tail + 1.5 + est_total_w * 0.5)
-                        my = d1[1] - ay_u * (tail + 1.5 + est_total_w * 0.5)
-                else:
-                    self.draw_line(p_tail_a, p_tail_b, kind="thin", zorder=5)
+                self.draw_line(p_tail_a, p_tail_b, kind="thin", zorder=5)
                 self._draw_arrow(d1, (ux, uy))
                 self._draw_arrow(d2, (-ux, -uy))
+            else:
+                # 态 3：极窄跨距或显式外移（箭头外置/内向 + 自动延伸尺寸线承托文字）
+                if explicit_outside and span >= max(9.0, 2.0 * arrow_len + 2.6):
+                    self._draw_arrow(d1, (-ux, -uy))
+                    self._draw_arrow(d2, (ux, uy))
+                    base_s0, base_s1 = 0.0, span
+                else:
+                    self._draw_arrow(d1, (ux, uy))
+                    self._draw_arrow(d2, (-ux, -uy))
+                    base_s0, base_s1 = -4.2, span + 4.2
+
+                if abs(shift_along) < 1e-5 and narrow_text_side != "center":
+                    side_sgn = -1.0 if narrow_text_side == "left" else 1.0
+                    # 在 rotated=90° 竖排时，ax_u 恒为 (0, 1) 与 ux 同向（y2>=y1）或反向（y2<y1）
+                    step_d = arrow_len + 1.4 + 0.5 * est_total_w
+                    if side_sgn > 0:
+                        base_pt = d2 if (ux * ax_u + uy * ay_u) >= 0 else d1
+                        mx = base_pt[0] + ax_u * step_d + float(text_shift[0])
+                        my = base_pt[1] + ay_u * step_d + float(text_shift[1])
+                    else:
+                        base_pt = d1 if (ux * ax_u + uy * ay_u) >= 0 else d2
+                        mx = base_pt[0] - ax_u * step_d + float(text_shift[0])
+                        my = base_pt[1] - ay_u * step_d + float(text_shift[1])
+
+                proj_c = (mx - d1[0]) * ux + (my - d1[1]) * uy
+                s_min = min(base_s0, proj_c - 0.5 * est_total_w - 1.0)
+                s_max = max(base_s1, proj_c + 0.5 * est_total_w + 1.0)
+                self.draw_line(
+                    (d1[0] + ux * s_min, d1[1] + uy * s_min),
+                    (d1[0] + ux * s_max, d1[1] + uy * s_max),
+                    kind="thin",
+                    zorder=5,
+                )
 
             if tol_spec:
                 self._render_tol_block(
@@ -2124,56 +2153,120 @@ class GBDrawingSheet:
         if sa_side not in ("top", "bottom"):
             sa_side = ""
 
+        y_lo, y_hi = min(y_bot, y_top), max(y_bot, y_top)
+        span = y_hi - y_lo
+        explicit_ty = text_y_center is not None
         if text_y_center is None:
-            text_y_center = (y_bot + y_top) * 0.5
+            text_y_center = 0.5 * (y_lo + y_hi)
 
         d_side = (datum_side or "auto").lower().strip()
         if d_side not in ("top", "bottom"):
-            d_side = "top" if text_y_center < y_bot else "bottom"
+            d_side = "top" if text_y_center < y_lo else "bottom"
 
-        with self._suppress_dxf():
-            if ext_offset != 0.0:
-                gap = 0.8 if ext_offset > 0 else -0.8
-                over = 2.5 if ext_offset > 0 else -2.5
-                if sa_side != "bottom":
-                    self.draw_line((x + gap, y_top), (dim_x + over, y_top), kind="thin", zorder=4)
-                if sa_side != "top":
-                    self.draw_line((x + gap, y_bot), (dim_x + over, y_bot), kind="thin", zorder=4)
-            elif datum_letter:
-                # 内部直径挂接基准时，在指定基准侧尺寸箭头处补一段横向短尺寸界线供涂黑基准三角形底边平贴
-                y_datum_line = y_top if d_side == "top" else y_bot
-                self.draw_line((dim_x - 2.4, y_datum_line), (dim_x + 2.4, y_datum_line), kind="thin", zorder=4)
-
-            y_line_bot = (y_bot - 4.0) if sa_side == "top" else y_bot
-            y_line_top = (y_top + 4.0) if sa_side == "bottom" else y_top
-            self.draw_line((dim_x, y_line_bot), (dim_x, y_line_top), kind="thin", zorder=5)
-            if sa_side != "bottom":
-                self._draw_arrow((dim_x, y_top), (0.0, 1.0))
-            if sa_side != "top":
-                self._draw_arrow((dim_x, y_bot), (0.0, -1.0))
-
-            if text_y_center < y_line_bot:
-                self.draw_line((dim_x, y_line_bot), (dim_x, text_y_center - 8.0), kind="thin", zorder=5)
-
+        def _measure_vd_width(pt_val: float) -> tuple[dict | None, float]:
             if has_tol:
-                spec = self._measure_tol_block(
+                sp_obj = self._measure_tol_block(
                     dim_text,
                     tol_upper,
                     tol_lower,
-                    size_pt,
+                    pt_val,
                     tol_parens=tol_parens,
                     gap_main=0.75,
                     gap_par=0.30,
                     paren_ratio=1.30,
                     envelope=envelope,
                 )
+                return sp_obj, float(sp_obj["total_w"])
+            return None, float(self._measure_text_with_circled_mods(dim_text, pt_val))
+
+        eff_pt = float(size_pt)
+        spec, est_total_w = _measure_vd_width(eff_pt)
+
+        # 双边直径自适应：优先轴内微缩字号居中，次选外置向内指箭头，极窄自动外移且防跨轮廓压线
+        out_arrows = False
+        if not sa_side:
+            inside_intent = (not explicit_ty) or (y_lo + 0.15 * span <= text_y_center <= y_hi - 0.15 * span)
+            if inside_intent:
+                if est_total_w + 5.2 > span >= 17.5:
+                    cand_pt = eff_pt
+                    while cand_pt > 6.35 and est_total_w + 4.8 > span:
+                        cand_pt = round(cand_pt - 0.3, 2)
+                        spec, est_total_w = _measure_vd_width(cand_pt)
+                    eff_pt = cand_pt
+                if est_total_w + 4.8 > span:
+                    if est_total_w + 1.2 <= span:
+                        # 内部放得下文字但放不下双箭头：改用外置向内指箭头，文字稳稳居中于轴内
+                        out_arrows = True
+                    else:
+                        out_arrows = span < 7.5
+                        pad_out = 4.6 if out_arrows else 2.2
+                        if d_side == "top" and datum_letter:
+                            text_y_center = y_lo - pad_out - 0.5 * est_total_w
+                        elif d_side == "bottom" and datum_letter:
+                            text_y_center = y_hi + pad_out + 0.5 * est_total_w
+                        else:
+                            text_y_center = y_lo - pad_out - 0.5 * est_total_w
+            else:
+                out_arrows = span < 7.5
+                pad_out = 4.5 if out_arrows else 2.0
+                if text_y_center < y_lo + 0.25 * span and text_y_center + 0.5 * est_total_w > y_lo - 1.6:
+                    text_y_center = y_lo - pad_out - 0.5 * est_total_w
+                elif text_y_center > y_hi - 0.25 * span and text_y_center - 0.5 * est_total_w < y_hi + 1.6:
+                    text_y_center = y_hi + pad_out + 0.5 * est_total_w
+
+        with self._suppress_dxf():
+            if ext_offset != 0.0:
+                gap = 0.8 if ext_offset > 0 else -0.8
+                over = 2.5 if ext_offset > 0 else -2.5
+                if sa_side != "bottom":
+                    self.draw_line((x + gap, y_hi), (dim_x + over, y_hi), kind="thin", zorder=4)
+                if sa_side != "top":
+                    self.draw_line((x + gap, y_lo), (dim_x + over, y_lo), kind="thin", zorder=4)
+            elif datum_letter:
+                # 内部直径挂接基准时，在指定基准侧尺寸箭头处补一段横向短尺寸界线供涂黑基准三角形底边平贴
+                y_datum_line = y_hi if d_side == "top" else y_lo
+                self.draw_line((dim_x - 2.4, y_datum_line), (dim_x + 2.4, y_datum_line), kind="thin", zorder=4)
+
+            if sa_side == "top":
+                y_line_bot = y_lo - 4.0
+                y_line_top = y_hi
+            elif sa_side == "bottom":
+                y_line_bot = y_lo
+                y_line_top = y_hi + 4.0
+            elif out_arrows:
+                # 若基准贴在同一端箭头处且改用外置向内箭头，基准侧留足箭头外尾与基准三角空间，不互相压盖
+                y_line_bot = y_lo - (6.8 if (datum_letter and d_side == "bottom") else 4.2)
+                y_line_top = y_hi + (6.8 if (datum_letter and d_side == "top") else 4.2)
+            else:
+                y_line_bot = y_lo
+                y_line_top = y_hi
+
+            y_draw_bot = min(y_line_bot, text_y_center - 0.5 * est_total_w - 1.0)
+            y_draw_top = max(y_line_top, text_y_center + 0.5 * est_total_w + 1.0)
+            self.draw_line((dim_x, y_draw_bot), (dim_x, y_draw_top), kind="thin", zorder=5)
+
+            if sa_side == "top":
+                self._draw_arrow((dim_x, y_hi), (0.0, 1.0))
+            elif sa_side == "bottom":
+                self._draw_arrow((dim_x, y_lo), (0.0, -1.0))
+            elif out_arrows:
+                # 若基准恰贴某端，按 GB/T 1182-2018 用基准三角形替代同端外置箭头，避免与基准三角底边重合
+                if not (datum_letter and d_side == "top"):
+                    self._draw_arrow((dim_x, y_hi), (0.0, -1.0))
+                if not (datum_letter and d_side == "bottom"):
+                    self._draw_arrow((dim_x, y_lo), (0.0, 1.0))
+            else:
+                self._draw_arrow((dim_x, y_hi), (0.0, 1.0))
+                self._draw_arrow((dim_x, y_lo), (0.0, -1.0))
+
+            if has_tol and spec is not None:
                 self._render_tol_block(
                     dim_x - 1.1,
                     text_y_center,
                     dim_text,
                     spec,
                     rotation=90.0,
-                    size_pt=size_pt,
+                    size_pt=eff_pt,
                     pad_x=0.8,
                     pad_y=0.5,
                     up_shift_ratio=0.28,
@@ -2184,7 +2277,7 @@ class GBDrawingSheet:
                     dim_x - 1.8,
                     text_y_center,
                     dim_text,
-                    size_pt=size_pt,
+                    size_pt=eff_pt,
                     ha="center",
                     va="center",
                     rotation=90.0,
@@ -2192,14 +2285,14 @@ class GBDrawingSheet:
                     clear_bg=True,
                 )
             else:
-                self._draw_boxed_text(dim_x - (2.1 if boxed else 1.8), text_y_center, dim_text, size_pt=size_pt, rotation=90.0, boxed=boxed)
+                self._draw_boxed_text(dim_x - (2.1 if boxed else 1.8), text_y_center, dim_text, size_pt=eff_pt, rotation=90.0, boxed=boxed)
 
         # GB/T 1182-2018：基准三角形底边直接平贴在尺寸界线上（非悬空延长线）
         if datum_letter:
             if d_side == "top":
-                self.add_datum_symbol((dim_x, y_top), datum_letter, direction="up", stem_len=max(4.5, datum_drop - 2.6), base_flush=True)
+                self.add_datum_symbol((dim_x, y_hi), datum_letter, direction="up", stem_len=max(4.5, datum_drop - 2.6), base_flush=True)
             else:
-                self.add_datum_symbol((dim_x, y_bot), datum_letter, direction="down", stem_len=max(4.5, datum_drop - 2.6), base_flush=True)
+                self.add_datum_symbol((dim_x, y_lo), datum_letter, direction="down", stem_len=max(4.5, datum_drop - 2.6), base_flush=True)
 
     def add_radius_dim(
         self,
@@ -2596,12 +2689,17 @@ class GBDrawingSheet:
 
     @classmethod
     def _format_roughness_label(cls, raw: str, param: str = "Ra", is_code: bool = False) -> str:
-        """规范化表面结构要求文本，避免对已含 U/L/传输带/参数代号的文本重复拼接参数名。"""
+        """规范化表面结构要求文本，统一参数代号与数值间单空格（如 Ra0.8 -> Ra 0.8），避免重复拼接参数名。"""
         txt = (raw or "").strip()
         if not txt or is_code or not param:
             return txt
         if cls._ROUGHNESS_PARAM_RE.search(txt):
-            return txt
+            return re.sub(
+                r"\b(Ra|Rz|Ry|Rsm|Rmr|Rp|Rv|Rt)(?=\d)",
+                r"\1 ",
+                txt,
+                flags=re.I,
+            )
         return f"{param} {txt}"
 
     def add_roughness(
@@ -2955,61 +3053,126 @@ class GBDrawingSheet:
         elbow_pt: Sequence[float] | None,
         leader_mode: str = "auto",
         vertical: bool = False,
+        row_h: float = 6.5,
     ):
+        """
+        按 GB/T 1182-2018 绘制形位公差框格指引线：
+        - 水平框格（vertical=False）强制从左端面或右端面对应行中点水平引出至少一条短横线再折向箭头，严禁从框顶或框底引出；
+        - 竖排框格（vertical=True）强制从底端或顶端中点竖直引出后再折弯，严禁从左右长侧边引出。
+        """
         if arrow_pt is None:
             return
         ax_pt, ay_pt = float(arrow_pt[0]), float(arrow_pt[1])
-        mode = (leader_mode or "auto").lower().strip()
-        if elbow_pt is not None:
-            if vertical and bx - 1.5 <= float(elbow_pt[0]) <= bx + total_w + 1.5 and (float(elbow_pt[1]) < by or float(elbow_pt[1]) > by + total_h):
-                start_x = min(max(float(elbow_pt[0]), bx), bx + total_w)
-                start_y = by if float(elbow_pt[1]) < by else (by + total_h)
+        ex_pt = float(elbow_pt[0]) if elbow_pt is not None else None
+        ey_pt = float(elbow_pt[1]) if elbow_pt is not None else None
+
+        if not vertical:
+            turn_x = ex_pt if ex_pt is not None else ax_pt
+            start_x = bx if turn_x <= bx + 0.5 * total_w else (bx + total_w)
+            # 多行水平框锚定至最靠近目标点的对应行侧壁中点，避免落入行间分隔缝
+            if total_h > row_h + 0.5:
+                start_y = (by + total_h - 0.5 * row_h) if ay_pt >= by + 0.5 * total_h else (by + 0.5 * row_h)
             else:
-                start_x = bx if ax_pt < bx + total_w * 0.5 else bx + total_w
-                start_y = by + total_h * 0.5
-            self.draw_line((start_x, start_y), elbow_pt, kind="thin", zorder=6)
-            self.draw_line(elbow_pt, (ax_pt, ay_pt), kind="thin", zorder=6)
-            self._draw_arrow((ax_pt, ay_pt), (ax_pt - elbow_pt[0], ay_pt - elbow_pt[1]))
+                start_y = by + 0.5 * total_h
+
+            if ex_pt is not None and ey_pt is not None:
+                is_diag_leg = abs(ax_pt - ex_pt) > 0.6 and abs(ay_pt - ey_pt) > 0.6
+                if is_diag_leg:
+                    if abs(ey_pt - start_y) <= 0.35:
+                        self.draw_line((start_x, ey_pt), (ex_pt, ey_pt), kind="thin", zorder=6)
+                    else:
+                        mid_x = 0.5 * (start_x + ex_pt)
+                        self.draw_line((start_x, start_y), (mid_x, start_y), kind="thin", zorder=6)
+                        self.draw_line((mid_x, start_y), (mid_x, ey_pt), kind="thin", zorder=6)
+                        self.draw_line((mid_x, ey_pt), (ex_pt, ey_pt), kind="thin", zorder=6)
+                    self.draw_line((ex_pt, ey_pt), (ax_pt, ay_pt), kind="thin", zorder=6)
+                    self._draw_arrow((ax_pt, ay_pt), (ax_pt - ex_pt, ay_pt - ey_pt))
+                    return
+
+                if abs(ay_pt - start_y) <= 0.45 and abs(ey_pt - start_y) <= 0.45:
+                    self.draw_line((start_x, start_y), (ax_pt, start_y), kind="thin", zorder=6)
+                    self._draw_arrow((ax_pt, start_y), (ax_pt - start_x, 0.0))
+                    return
+
+                if abs(ax_pt - ex_pt) <= 0.45:
+                    # 标准 L 形：从侧壁水平引出至 ax_pt，再竖直折向 arrow_pt
+                    self.draw_line((start_x, start_y), (ax_pt, start_y), kind="thin", zorder=6)
+                    self.draw_line((ax_pt, start_y), (ax_pt, ay_pt), kind="thin", zorder=6)
+                    self._draw_arrow((ax_pt, ay_pt), (0.0, ay_pt - start_y))
+                    return
+
+                # 通用正交拐折：保证离开框格的第一段为水平短横线
+                self.draw_line((start_x, start_y), (ex_pt, start_y), kind="thin", zorder=6)
+                if abs(ay_pt - start_y) > 0.3:
+                    self.draw_line((ex_pt, start_y), (ex_pt, ay_pt), kind="thin", zorder=6)
+                if abs(ax_pt - ex_pt) > 0.3:
+                    self.draw_line((ex_pt, ay_pt), (ax_pt, ay_pt), kind="thin", zorder=6)
+                    self._draw_arrow((ax_pt, ay_pt), (ax_pt - ex_pt, 0.0))
+                else:
+                    self._draw_arrow((ax_pt, ay_pt), (0.0, ay_pt - start_y))
+                return
+
+            if abs(ay_pt - start_y) <= 0.45:
+                self.draw_line((start_x, start_y), (ax_pt, start_y), kind="thin", zorder=6)
+                self._draw_arrow((ax_pt, start_y), (ax_pt - start_x, 0.0))
+            elif abs(ax_pt - start_x) >= 1.5:
+                self.draw_line((start_x, start_y), (ax_pt, start_y), kind="thin", zorder=6)
+                self.draw_line((ax_pt, start_y), (ax_pt, ay_pt), kind="thin", zorder=6)
+                self._draw_arrow((ax_pt, ay_pt), (0.0, ay_pt - start_y))
+            else:
+                # 兜底：保证至少向外延伸 4.2mm 水平短横线后再折弯
+                sgn_out = -1.0 if start_x <= bx + 0.5 * total_w else 1.0
+                stub_x = start_x + sgn_out * 4.2
+                self.draw_line((start_x, start_y), (stub_x, start_y), kind="thin", zorder=6)
+                self.draw_line((stub_x, start_y), (stub_x, ay_pt), kind="thin", zorder=6)
+                self.draw_line((stub_x, ay_pt), (ax_pt, ay_pt), kind="thin", zorder=6)
+                self._draw_arrow((ax_pt, ay_pt), (ax_pt - stub_x, 0.0))
             return
 
-        if mode == "straight":
-            # 直接从框格最近中点直连至被测要素（支持与直径尺寸线完全共线）
-            if bx <= ax_pt <= bx + total_w:
-                start_x = ax_pt
-                start_y = by if ay_pt < by else (by + total_h)
-            else:
-                start_x = bx if ax_pt < bx + total_w * 0.5 else bx + total_w
-                start_y = by + total_h * 0.5
-            self.draw_line((start_x, start_y), (ax_pt, ay_pt), kind="thin", zorder=6)
-            self._draw_arrow((ax_pt, ay_pt), (ax_pt - start_x, ay_pt - start_y))
-            return
-
-        if mode == "top_bottom" or (vertical and mode == "auto" and bx - 1.5 <= ax_pt <= bx + total_w + 1.5 and (ay_pt < by or ay_pt > by + total_h)):
-            start_x = min(max(ax_pt, bx + 1.5), bx + total_w - 1.5) if vertical else min(max(ax_pt, bx + 2.0), bx + total_w - 2.0)
-            if vertical and bx <= ax_pt <= bx + total_w:
-                start_x = ax_pt
-            start_y = by if ay_pt < by + total_h * 0.5 else (by + total_h)
-            if abs(ax_pt - start_x) > 0.5:
-                mid_y = 0.5 * (start_y + ay_pt)
-                self.draw_line((start_x, start_y), (start_x, mid_y), kind="thin", zorder=6)
-                self.draw_line((start_x, mid_y), (ax_pt, mid_y), kind="thin", zorder=6)
-                self.draw_line((ax_pt, mid_y), (ax_pt, ay_pt), kind="thin", zorder=6)
-                self._draw_arrow((ax_pt, ay_pt), (0.0, ay_pt - mid_y))
-            else:
-                self.draw_line((start_x, start_y), (ax_pt, ay_pt), kind="thin", zorder=6)
-                self._draw_arrow((ax_pt, ay_pt), (ax_pt - start_x, ay_pt - start_y))
-            return
-
-        start_x = bx if ax_pt < bx + total_w * 0.5 else bx + total_w
-        start_y = by + total_h * 0.5
-        if abs(ay_pt - start_y) > 1.5 and abs(ax_pt - start_x) > 1.5:
-            auto_elbow = (ax_pt, start_y)
-            self.draw_line((start_x, start_y), auto_elbow, kind="thin", zorder=6)
-            self.draw_line(auto_elbow, (ax_pt, ay_pt), kind="thin", zorder=6)
-            self._draw_arrow((ax_pt, ay_pt), (ax_pt - auto_elbow[0], ay_pt - auto_elbow[1]))
+        # 竖排框格（vertical=True）：仅允许从底端或顶端中点引出
+        turn_y = ey_pt if ey_pt is not None else ay_pt
+        start_y = by if turn_y <= by + 0.5 * total_h else (by + total_h)
+        if total_w > row_h + 0.5:
+            start_x = (bx + total_w - 0.5 * row_h) if ax_pt >= bx + 0.5 * total_w else (bx + 0.5 * row_h)
         else:
-            self.draw_line((start_x, start_y), (ax_pt, ay_pt), kind="thin", zorder=6)
-            self._draw_arrow((ax_pt, ay_pt), (ax_pt - start_x, ay_pt - start_y))
+            start_x = bx + 0.5 * total_w
+
+        if ex_pt is not None and ey_pt is not None:
+            is_diag_leg = abs(ax_pt - ex_pt) > 0.6 and abs(ay_pt - ey_pt) > 0.6
+            if is_diag_leg:
+                if abs(ex_pt - start_x) <= 0.35:
+                    self.draw_line((ex_pt, start_y), (ex_pt, ey_pt), kind="thin", zorder=6)
+                else:
+                    mid_y = 0.5 * (start_y + ey_pt)
+                    self.draw_line((start_x, start_y), (start_x, mid_y), kind="thin", zorder=6)
+                    self.draw_line((start_x, mid_y), (ex_pt, mid_y), kind="thin", zorder=6)
+                    self.draw_line((ex_pt, mid_y), (ex_pt, ey_pt), kind="thin", zorder=6)
+                self.draw_line((ex_pt, ey_pt), (ax_pt, ay_pt), kind="thin", zorder=6)
+                self._draw_arrow((ax_pt, ay_pt), (ax_pt - ex_pt, ay_pt - ey_pt))
+                return
+            if abs(ax_pt - start_x) <= 0.45:
+                self.draw_line((start_x, start_y), (start_x, ay_pt), kind="thin", zorder=6)
+                self._draw_arrow((start_x, ay_pt), (0.0, ay_pt - start_y))
+                return
+            self.draw_line((start_x, start_y), (start_x, ey_pt), kind="thin", zorder=6)
+            self.draw_line((start_x, ey_pt), (ax_pt, ay_pt), kind="thin", zorder=6)
+            self._draw_arrow((ax_pt, ay_pt), (ax_pt - start_x, ay_pt - ey_pt))
+            return
+
+        if abs(ax_pt - start_x) <= 0.45:
+            self.draw_line((start_x, start_y), (start_x, ay_pt), kind="thin", zorder=6)
+            self._draw_arrow((start_x, ay_pt), (0.0, ay_pt - start_y))
+        elif abs(ay_pt - start_y) >= 1.5:
+            self.draw_line((start_x, start_y), (start_x, ay_pt), kind="thin", zorder=6)
+            self.draw_line((start_x, ay_pt), (ax_pt, ay_pt), kind="thin", zorder=6)
+            self._draw_arrow((ax_pt, ay_pt), (ax_pt - start_x, 0.0))
+        else:
+            sgn_out = -1.0 if start_y <= by + 0.5 * total_h else 1.0
+            stub_y = start_y + sgn_out * 4.0
+            self.draw_line((start_x, start_y), (start_x, stub_y), kind="thin", zorder=6)
+            self.draw_line((start_x, stub_y), (ax_pt, stub_y), kind="thin", zorder=6)
+            self.draw_line((ax_pt, stub_y), (ax_pt, ay_pt), kind="thin", zorder=6)
+            self._draw_arrow((ax_pt, ay_pt), (0.0, ay_pt - stub_y))
 
     @staticmethod
     def _split_gdt_modifier(text: str, explicit_mod: str | None = None) -> tuple[str, list[str]]:
@@ -3193,10 +3356,38 @@ class GBDrawingSheet:
             max_len = max(max_len, rw)
             row_specs.append((str(r.get("symbol", "")), val_str, tol_mods, d_parsed, w_sym, w_tol, w_datums))
 
+        # 框格防压引线自动避让与行中心精准对齐（在绘制任何矩形/文字之前计算最终 bx, by）
+        total_w = row_h * len(row_specs) if vertical else max_len
+        total_h = max_len if vertical else row_h * len(row_specs)
+        if arrow_pt is not None:
+            ax_t, ay_t = float(arrow_pt[0]), float(arrow_pt[1])
+            ex_t = float(elbow_pt[0]) if elbow_pt is not None else ax_t
+            ey_t = float(elbow_pt[1]) if elbow_pt is not None else ay_t
+            if not vertical:
+                min_stub = 4.2
+                # 若引线垂直转折 X 落入框格水平覆盖区（含短横线余量），自动向右平移框格使引线从左侧面水平引出
+                if bx - min_stub < ex_t < bx + total_w + min_stub:
+                    cand_right = ex_t + min_stub
+                    if cand_right + total_w <= self.inner_rect[2] - 2.0:
+                        bx = cand_right
+                    else:
+                        bx = max(self.inner_rect[0] + 2.0, ex_t - min_stub - total_w)
+                # 若存在斜向/法向肘点且与对应行中心接近，微调 by 使水平短横线绝对水平无斜拉
+                if elbow_pt is not None and abs(ax_t - ex_t) > 0.6 and abs(ay_t - ey_t) > 0.6:
+                    target_cy = (by + total_h - 0.5 * row_h) if (total_h > row_h + 0.5 and ay_t >= by + 0.5 * total_h) else (by + 0.5 * row_h)
+                    if abs(ey_t - target_cy) <= 12.0:
+                        by += ey_t - target_cy
+            else:
+                min_stub = 4.0
+                if by - min_stub < ey_t < by + total_h + min_stub:
+                    cand_down = ey_t - min_stub - total_h
+                    if cand_down >= self.inner_rect[1] + 2.0:
+                        by = cand_down
+                    else:
+                        by = min(self.inner_rect[3] - 2.0 - total_h, ey_t + min_stub)
+
         with self._dxf_layer("TEXT"):
             if not vertical:
-                total_w = max_len
-                total_h = row_h * len(row_specs)
                 for idx, (sym, val_str, tol_mods, d_parsed, w_sym, w_tol, w_datums) in enumerate(row_specs):
                     ry = by + (len(row_specs) - 1 - idx) * row_h
                     rw = w_sym + w_tol + sum(w_datums)
@@ -3231,8 +3422,6 @@ class GBDrawingSheet:
                         _draw_h_cell(cur_x, dw, d_txt, d_mods, 1.4)
                         cur_x += dw
             else:
-                total_w = row_h * len(row_specs)
-                total_h = max_len
                 for idx, (sym, val_str, tol_mods, d_parsed, w_sym, w_tol, w_datums) in enumerate(row_specs):
                     rx = bx + idx * row_h
                     rw = w_sym + w_tol + sum(w_datums)
@@ -3267,9 +3456,9 @@ class GBDrawingSheet:
                         _draw_v_cell(cur_y, dw, d_txt, d_mods, 1.4)
                         cur_y += dw
 
-            self._draw_gdt_leader(bx, by, total_w, total_h, arrow_pt, elbow_pt, leader_mode=leader_mode, vertical=vertical)
+            self._draw_gdt_leader(bx, by, total_w, total_h, arrow_pt, elbow_pt, leader_mode=leader_mode, vertical=vertical, row_h=row_h)
             for ex_pt in (extra_arrow_pts or []):
-                self._draw_gdt_leader(bx, by, total_w, total_h, ex_pt, None, leader_mode=leader_mode, vertical=vertical)
+                self._draw_gdt_leader(bx, by, total_w, total_h, ex_pt, None, leader_mode=leader_mode, vertical=vertical, row_h=row_h)
 
         note_str = str(top_note or "").strip()
         if note_str:

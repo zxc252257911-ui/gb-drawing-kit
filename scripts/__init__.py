@@ -7,7 +7,15 @@ __version__ = "3.0.0"
 
 from .dxf_summary import summarize_dxf
 from .dxf_to_dwg import convert_dxf_to_dwg, discover_dwg_converters
-from .gb_audit import AUDIT_RULE_I18N, audit_dxf, audit_file, audit_pdf, format_rule_label, render_audit_overlay
+from .gb_audit import (
+    AUDIT_RULE_I18N,
+    audit_dxf,
+    audit_file,
+    audit_pdf,
+    format_rule_label,
+    render_audit_overlay,
+    render_dxf_audit_overlay,
+)
 from .gb_image_audit import (
     audit_extracted_annotations,
     audit_image,
@@ -46,6 +54,7 @@ __all__ = [
     "lookup_spline",
     "prepare_image_audit_tiles",
     "render_audit_overlay",
+    "render_dxf_audit_overlay",
     "render_image_audit_overlay",
     "run_vlm_image_audit",
     "summarize_dxf",

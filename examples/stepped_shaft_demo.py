@@ -90,23 +90,21 @@ def build_stepped_shaft_sheet() -> GBDrawingSheet:
         envelope=True,
     )
 
-    # 中间轴段直径移到上/右上方外侧，避免尺寸文字落在轴体轮廓内部或与下方尺寸挤撞
+    # 中间轴段直径在轴内空间充足时优先居中标注，不外甩拖尾
     sheet.add_vertical_diameter_dim(
         x=boxes[1][0] + 12.0,
         y_bot=boxes[1][1],
         y_top=boxes[1][3],
         text="Φ32",
-        text_y_center=boxes[1][3] + 12.0,
     )
     sheet.add_vertical_diameter_dim(
-        x=boxes[2][0] + 58.0,
+        x=boxes[2][0] + 66.0,
         y_bot=boxes[2][1],
         y_top=boxes[2][3],
         text="Φ38k6",
         tol_upper=k6_38["upper_str"],
         tol_lower=k6_38["lower_str"],
         tol_parens=True,
-        text_y_center=boxes[2][3] + 14.0,
         envelope=True,
     )
     sheet.add_vertical_diameter_dim(
@@ -114,19 +112,18 @@ def build_stepped_shaft_sheet() -> GBDrawingSheet:
         y_bot=boxes[3][1],
         y_top=boxes[3][3],
         text="Φ44",
-        text_y_center=boxes[3][3] + 12.0,
     )
 
-    # 3. 主视图上方标注表面粗糙度与几何公差（对齐主视图留白走廊）
+    # 3. 主视图上方标注表面粗糙度与几何公差（对齐主视图留白走廊，左侧壁水平引出）
     sheet.add_roughness((boxes[0][0] + 16.0, boxes[0][3]), "Ra 1.6")
     sheet.add_roughness((boxes[4][0] + 16.0, boxes[4][3]), "Ra 1.6")
     sheet.add_gdt_frame(
-        box_origin=(boxes[2][0] + 4.0, boxes[2][3] + 18.0),
+        box_origin=(boxes[2][0] + 28.0, boxes[2][3] + 18.0),
         symbol="runout",
         tol_text="0.015",
         datums=["A-B"],
         arrow_pt=(boxes[2][0] + 22.0, boxes[2][3]),
-        elbow_pt=(boxes[2][0] + 22.0, boxes[2][3] + 18.0),
+        elbow_pt=(boxes[2][0] + 22.0, boxes[2][3] + 21.25),
         diameter_prefix=False,
     )
 

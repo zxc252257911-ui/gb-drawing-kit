@@ -985,6 +985,7 @@ def draw_keyway_section_view(
             tol_upper=tol_up,
             tol_lower=tol_lo,
             tol_parens=bool(tol_code),
+            narrow_text_side="right",
             size_pt=8.4,
         )
         if sym_tol and datum_ref:
@@ -1033,16 +1034,18 @@ def draw_keyway_section_view(
             tol_upper=tol_up,
             tol_lower=tol_lo,
             tol_parens=bool(tol_code),
+            narrow_text_side="left",
             size_pt=8.4,
         )
         if sym_tol and datum_ref:
+            box_x_sym = (dim_x_b + 5.5) if sgn_x > 0 else (dim_x_b - 34.0)
             sheet.add_gdt_frame(
-                box_origin=(dim_x_b + sgn_x * 6.0 - (0.0 if sgn_x > 0 else 28.0), cy + R + 5.0),
+                box_origin=(box_x_sym, cy + R + 2.5),
                 symbol="symmetry",
                 tol_text=sym_tol,
                 datums=[datum_ref],
                 arrow_pt=(dim_x_b, cy + half_b),
-                elbow_pt=(dim_x_b, cy + R + 8.2),
+                elbow_pt=(dim_x_b, cy + R + 5.7),
                 row_h=6.4,
             )
         p_opp = l2s(0.0, -R)
@@ -1059,8 +1062,9 @@ def draw_keyway_section_view(
             size_pt=8.4,
         )
         if ra_side:
-            p_s_hit = l2s(half_b, 0.5 * (dy_top + y_slot_bot))
-            sheet.add_roughness((cx + sgn_x * (R + 10.0), cy - R - 2.0), ra_side, leader_pt=p_s_hit, size_pt=7.8)
+            p_s_hit = (dim_x_b + sgn_x * 2.4, cy + half_b)
+            ra_pos = (dim_x_b - 6.5, cy + 11.5) if sgn_x < 0 else (dim_x_b + 6.5, cy + 11.5)
+            sheet.add_roughness(ra_pos, ra_side, leader_pt=p_s_hit, size_pt=7.8)
         if ra_bot:
             p_b_hit = l2s(0.0, y_slot_bot)
             sheet.add_roughness((cx - sgn_x * (R + 18.0), cy + 6.0), ra_bot, leader_pt=p_b_hit, size_pt=7.8)
@@ -1174,12 +1178,13 @@ def draw_hub_keyway_view(
         tol_upper=kw_tol_up,
         tol_lower=kw_tol_lo,
         tol_parens=bool(kw_code),
+        narrow_text_side="left",
         size_pt=8.4,
     )
 
     if sym_tol and datum_ref:
         sheet.add_gdt_frame(
-            box_origin=(cx + half_k + 8.0, dim_y_kw - 3.2),
+            box_origin=(cx + half_k + 10.0, dim_y_kw - 3.2),
             symbol="symmetry",
             tol_text=sym_tol,
             datums=[datum_ref],
@@ -2338,7 +2343,7 @@ def draw_spline_hub_views(
             size_pt=8.4,
         )
 
-        # 上方键槽宽及叠放复合 GD&T 框格（带框顶 Ra）
+        # 上方键槽宽及叠放复合 GD&T 框格（带框顶 Ra，左侧水平引出后 90° 折下对齐槽宽界线）
         dim_y_kw = cy + rout + 7.0
         sheet.add_linear_dim(
             (cx - hb, cy + y_side_maj),
@@ -2346,6 +2351,7 @@ def draw_spline_hub_views(
             offset=dim_y_kw - (cy + y_side_maj),
             text=f"{b_key:g}{B_tol}",
             orientation="horizontal",
+            narrow_text_side="left",
             size_pt=8.4,
         )
         gdt_rows = [
@@ -2353,10 +2359,10 @@ def draw_spline_hub_views(
             {"symbol": "symmetry", "tol_text": sym_tol, "datums": [datum_letter]},
         ]
         sheet.add_gdt_frames(
-            (cx + 8.0, dim_y_kw + 3.8),
+            (cx + hb + 6.5, dim_y_kw + 4.5),
             gdt_rows,
             arrow_pt=(cx + hb, dim_y_kw),
-            elbow_pt=(cx + 5.0, dim_y_kw + 7.0),
+            elbow_pt=(cx + hb, dim_y_kw + 7.5),
             row_h=6.0,
             top_roughness=tooth_ra,
         )
