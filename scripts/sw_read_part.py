@@ -874,6 +874,108 @@ def _extract_dimensions_and_features(
     return features, dimensions, truncated
 
 
+def _analyze_feature_alerts(
+    cylinders: Sequence[dict[str, Any]],
+    cones: Sequence[dict[str, Any]],
+    features: Sequence[dict[str, Any]],
+    bounding_box_mm: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """识别易被简化的窄退刀/卡簧槽及螺旋/扫描/键槽特征，输出强制 HLR 路由提醒。"""
+    # 1. 按归一化轴向统计最大圆柱直径，用于识别窄小直径凹槽
+    max_dia_by_axis: dict[tuple[float, float, float], float] = {}
+    global_max_dia = 0.0
+    for cyl in cylinders:
+        dia = float(cyl.get("diameter_mm") or 0.0)
+        global_max_dia = max(global_max_dia, dia)
+        axis = cyl.get("axis") or [0.0, 0.0, 0.0]
+        if len(axis) == 3:
+            akey = (round(float(axis[0]), 2), round(float(axis[1]), 2), round(float(axis[2]), 2))
+            max_dia_by_axis[akey] = max(max_dia_by_axis.get(akey, 0.0), dia)
+
+    narrow_grooves: list[dict[str, Any]] = []
+    seen_grooves: set[tuple[Any, ...]] = set()
+    for cyl in cylinders:
+        fbox = cyl.get("face_box_mm") or []
+        axis = cyl.get("axis") or []
+        dia = float(cyl.get("diameter_mm") or 0.0)
+        if len(fbox) != 6 or len(axis) != 3 or dia <= 0.0:
+            continue
+        akey = (round(float(axis[0]), 2), round(float(axis[1]), 2), round(float(axis[2]), 2))
+        ref_max = max_dia_by_axis.get(akey, global_max_dia)
+        axial_len = round(
+            sum(abs(float(axis[i])) * abs(float(fbox[i + 3]) - float(fbox[i])) for i in range(3)),
+            4,
+        )
+        if 0.2 <= axial_len <= 6.0 and dia < ref_max - 0.5:
+            gkey = (round(dia, 2), round(axial_len, 2), akey)
+            if gkey in seen_grooves:
+                continue
+            seen_grooves.add(gkey)
+            narrow_grooves.append({
+                "body": cyl.get("body"),
+                "diameter_mm": dia,
+                "axial_length_mm": axial_len,
+                "axis": list(axis),
+                "face_box_mm": list(fbox),
+                "note": "窄圆柱槽（疑似退刀槽/卡簧槽/越程槽），阶梯段合并时切勿忽略，建议配局部放大图",
+            })
+
+    # 2. 扫描未压缩特征中的螺旋/扫描/放样/键槽等复杂特征
+    helical_kw = ("helix", "spiral", "sweep", "swept", "thread", "gear", "worm", "spline", "螺旋", "扫描", "蜗杆", "齿轮", "花键", "螺纹")
+    loft_kw = ("loft", "boundary", "surface", "freeform", "放样", "边界曲面")
+    keyway_kw = ("keyway", "slot", "键槽", "腰槽", "槽口")
+
+    complex_features: list[dict[str, Any]] = []
+    has_helical = False
+    has_loft = False
+    has_keyway = False
+    for feat in features:
+        if feat.get("suppressed") is True:
+            continue
+        fname = str(feat.get("name") or "")
+        ftype = str(feat.get("type") or "")
+        combined = f"{fname} {ftype}".lower()
+
+        cat = None
+        if any(k in combined for k in helical_kw):
+            cat = "helical_or_swept"
+            has_helical = True
+        elif any(k in combined for k in loft_kw):
+            cat = "loft_or_freeform"
+            has_loft = True
+        elif any(k in combined for k in keyway_kw) or ("cut" in ftype.lower() and ("键" in fname or "槽" in fname or "key" in fname.lower())):
+            cat = "keyway_or_slot_cut"
+            has_keyway = True
+
+        if cat is not None:
+            complex_features.append({
+                "name": fname,
+                "type": ftype,
+                "category": cat,
+                "parent": feat.get("parent"),
+            })
+
+    requires_hlr = bool(complex_features or narrow_grooves)
+    warnings: list[str] = []
+    if has_helical:
+        warnings.append("检测到螺旋/扫描/齿形特征：严禁将蜗杆或齿轮简化为光圆柱矩形块，必须导出 STEP 并用 step_read_part.py 生成 HLR 真实齿廓底图及参数表。")
+    if has_loft:
+        warnings.append("检测到放样/曲面特征：建议导出 STEP 并用 step_read_part.py 生成 HLR 真实投影底图。")
+    if has_keyway:
+        warnings.append("检测到平键槽/槽口特征：主视图须呈现真实键槽投影并标注轴向长度与定位，移出断面须在主视图配对剖切符号。")
+    if narrow_grooves:
+        desc = ", ".join(f"Φ{g['diameter_mm']:g}×{g['axial_length_mm']:g}mm" for g in narrow_grooves[:4])
+        warnings.append(f"检测到 {len(narrow_grooves)} 处窄圆柱槽（{desc}）：阶梯合并时切勿过滤丢失，建议配置局部放大图。")
+
+    return {
+        "requires_hlr_underlay": requires_hlr,
+        "recommended_pipeline": "export_step_then_hlr_underlay" if requires_hlr else "parametric_or_hlr",
+        "narrow_grooves": narrow_grooves,
+        "complex_features": complex_features,
+        "warnings": warnings,
+    }
+
+
 def collect_part_summary(
     model: Any,
     *,
@@ -918,6 +1020,9 @@ def collect_part_summary(
     features, dimensions, dims_truncated = _extract_dimensions_and_features(
         model, max_dimensions=max_dimensions
     )
+    feature_alerts = _analyze_feature_alerts(
+        cylinders, cones, features, bounding_box_mm=primary_bbox
+    )
 
     summary: dict[str, Any] = {
         "path": path,
@@ -937,12 +1042,15 @@ def collect_part_summary(
         "features": features,
         "dimensions": dimensions,
         "dimensions_truncated": dims_truncated,
+        "feature_alerts": feature_alerts,
         "summary_counts": {
             "bodies": len(bodies),
             "cylinders": len(cylinders),
             "cones": len(cones),
             "features": len(features),
             "dimensions": len(dimensions),
+            "narrow_grooves": len(feature_alerts["narrow_grooves"]),
+            "complex_features": len(feature_alerts["complex_features"]),
         },
     }
     return summary
@@ -1237,6 +1345,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         for dim in result.get("dimensions", [])[:30]:
             print(f"  - {dim['name']} = {dim['value']} {dim['unit']} ({dim['feature']})")
+        alerts = result.get("feature_alerts") or {}
+        for w in alerts.get("warnings", []):
+            print(f"  [!] {w}")
     return 0
 
 

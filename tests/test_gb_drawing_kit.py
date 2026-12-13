@@ -1378,12 +1378,290 @@ class TestGBDrawingKit(unittest.TestCase):
             self.assertTrue(inst_res["verified"])
             self.assertTrue((Path(disc["clients"]["doubao"]["target_dir"]) / "SKILL.md").is_file())
             self.assertTrue((Path(disc["clients"]["doubao"]["target_dir"]) / "scripts" / "install_skill.py").is_file())
-            self.assertFalse((Path(disc["clients"]["doubao"]["target_dir"]) / "scripts" / "step_read_part.py").exists())
+            self.assertTrue((Path(disc["clients"]["doubao"]["target_dir"]) / "scripts" / "step_read_part.py").is_file())
 
             # 源目录与目标目录相同时返回 already_in_place
             same_res = install_skill.install_skill_to_target(repo_root, repo_root.parent)
             self.assertEqual(same_res["status"], "already_in_place")
             self.assertTrue(same_res["verified"])
+
+    def test_step_read_part_check_env_and_missing_ocp_fallback(self) -> None:
+        import io
+        import json
+        import step_read_part
+
+        env_info = step_read_part.check_step_environment()
+        self.assertTrue(env_info["ok"])
+        self.assertIn("can_read_step", env_info)
+        self.assertIn("ocp_installed", env_info)
+
+        buf = io.StringIO()
+        err = io.StringIO()
+        with mock.patch.object(step_read_part, "_has_module", return_value=False), \
+             mock.patch("sys.stdout", buf), \
+             mock.patch("sys.stderr", err):
+            rc = step_read_part.main(["fake.step", "--json"])
+        self.assertEqual(rc, 2)
+        payload = json.loads(buf.getvalue())
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["error_code"], "MISSING_OCP")
+        self.assertTrue(payload["remediation"])
+        self.assertTrue(len(payload["fallback_options"]) >= 1)
+
+        # 验证第一角投影四视图坐标系均满足右手正交基
+        views = step_read_part._make_first_angle_view_axes({"front_view_dir": [0.0, 0.0, 1.0], "front_x_dir": [1.0, 0.0, 0.0]})
+        for vname, (ve, vx, vy) in views.items():
+            cross = step_read_part._vec_cross(ve, vx)
+            self.assertAlmostEqual(step_read_part._vec_dot(cross, vy), 1.0, places=5, msg=vname)
+
+        # 验证同轴 180° 半圆柱合并且不误合并不同轴段
+        raw = [
+            {
+                "diameter_mm": 40.0, "radius_mm": 20.0, "role": "outer",
+                "axis": [1.0, 0.0, 0.0], "axis_point_mm": [0.0, 0.0, 0.0],
+                "axial_range_mm": [0.0, 50.0], "length_mm": 50.0, "sweep_deg": 180.0, "area_mm2": 3141.5,
+            },
+            {
+                "diameter_mm": 40.0, "radius_mm": 20.0, "role": "outer",
+                "axis": [1.0, 0.0, 0.0], "axis_point_mm": [0.0, 0.0, 0.0],
+                "axial_range_mm": [0.0, 50.0], "length_mm": 50.0, "sweep_deg": 180.0, "area_mm2": 3141.5,
+            },
+            {
+                "diameter_mm": 40.0, "radius_mm": 20.0, "role": "outer",
+                "axis": [1.0, 0.0, 0.0], "axis_point_mm": [0.0, 0.0, 0.0],
+                "axial_range_mm": [80.0, 100.0], "length_mm": 20.0, "sweep_deg": 360.0, "area_mm2": 2513.2,
+            },
+        ]
+        merged = step_read_part._merge_coaxial_cylinders(raw)
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(merged[0]["total_sweep_deg"], 360.0)
+        self.assertEqual(merged[0]["face_count"], 2)
+
+    def test_step_read_part_end_to_end_hlr_dxf_and_underlay(self) -> None:
+        import dxf_summary
+        from gb_drawing_kit import GBDrawingSheet
+        import gb_spatial_cutting
+        import step_read_part
+
+        env_info = step_read_part.check_step_environment()
+        if not env_info["can_read_step"]:
+            self.skipTest("当前环境未安装 cadquery-ocp，跳过 OCP 端到端 STEP 测试")
+
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+        from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+
+            # 1) 验证内置 gb_spatial_cutting 导出的 AP214 STEP 文件也可无损读入
+            cutter_spec = gb_spatial_cutting.ToolAnglesSpec()
+            cutter_res = gb_spatial_cutting.build_oblique_cutter_body(cutter_spec)
+            cutter_step = tmp_dir / "cutter.step"
+            gb_spatial_cutting.export_polyhedron_step(cutter_res["polyhedron"], str(cutter_step))
+            cutter_sum = step_read_part.read_step_part(cutter_step)
+            self.assertTrue(cutter_sum["ok"])
+            self.assertGreater(cutter_sum["mass_properties"]["volume_mm3"], 100.0)
+
+            # 2) 用 OCP 构造一个带通孔的阶梯圆柱 STEP 零件，跑通 摘要 -> HLR DXF -> dxf_summary -> GBDrawingSheet
+            ax_x = gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(1.0, 0.0, 0.0))
+            c1 = BRepPrimAPI_MakeCylinder(ax_x, 20.0, 30.0).Shape()
+            ax_x2 = gp_Ax2(gp_Pnt(30.0, 0.0, 0.0), gp_Dir(1.0, 0.0, 0.0))
+            c2 = BRepPrimAPI_MakeCylinder(ax_x2, 12.0, 25.0).Shape()
+            fused = BRepAlgoAPI_Fuse(c1, c2).Shape()
+            hole = BRepPrimAPI_MakeCylinder(ax_x, 4.25, 55.0).Shape()
+            part = BRepAlgoAPI_Cut(fused, hole).Shape()
+
+            step_path = tmp_dir / "stepped_sleeve.step"
+            writer = STEPControl_Writer()
+            writer.Transfer(part, STEPControl_AsIs)
+            writer.Write(str(step_path))
+
+            preview_dir = tmp_dir / "previews"
+            dxf_path = tmp_dir / "sleeve_hlr.dxf"
+            res = step_read_part.read_step_part(
+                step_path,
+                preview_dir=preview_dir,
+                dxf_out=dxf_path,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["bounding_box_mm"]["size"], [55.0, 40.0, 40.0])
+            self.assertTrue(res["detected_features"]["is_rotational_part"])
+            holes = res["detected_features"]["holes"]
+            self.assertEqual(len(holes), 1)
+            self.assertAlmostEqual(holes[0]["diameter_mm"], 8.5, places=2)
+            self.assertIn("M10", holes[0].get("thread_hint", ""))
+
+            png_preview = Path(res["preview_images"]["overview_4view"])
+            self.assertTrue(png_preview.is_file() and png_preview.stat().st_size > 10000)
+            self.assertTrue(dxf_path.is_file())
+
+            # 3) dxf_summary 自动聚类 3 个第一角视图 + GBDrawingSheet 叠加导出 PDF
+            dxf_sum = dxf_summary.summarize_dxf(str(dxf_path))
+            self.assertEqual(dxf_sum["units_code"], 4)
+            self.assertEqual(dxf_sum["view_count"], 3)
+
+            front_bb = res["hlr_dxf"]["views"]["front"]["bbox_mm"]
+            clip_bb = res["hlr_dxf"]["views"]["front"]["clip_box_mm"]
+            sheet = GBDrawingSheet("A4H", gb_strict_margin=True, view_scale=1.0)
+            sheet.draw_border_and_title_block(title="套筒", material="45钢", scale_text="1:1")
+            sheet.draw_dxf_underlay(
+                str(dxf_path),
+                target_origin=(80.0, 130.0),
+                scale=1.0,
+                clip_box=(clip_bb[0] - 1.0, clip_bb[1] - 1.0, clip_bb[2] + 1.0, clip_bb[3] + 1.0),
+                source_origin=(front_bb[0], front_bb[1]),
+            )
+            pdf_out = tmp_dir / "sleeve_out.pdf"
+            save_res = sheet.save(str(pdf_out), png_path=str(tmp_dir / "sleeve_out.png"), dpi=120)
+            self.assertTrue(Path(save_res["pdf"]).is_file() and Path(save_res["pdf"]).stat().st_size > 2000)
+
+    def test_audit_section_unpaired_reverse_error(self) -> None:
+        from gb_drawing_kit import GBDrawingSheet
+        from gb_templates import draw_keyway_section_view, draw_stepped_shaft
+        from gb_audit import audit_pdf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            # 1) 仅有移出断面 A—A、主视图缺剖切符号 A -> 必报 SECTION_UNPAIRED_LABEL (ERROR)
+            s_bad = GBDrawingSheet("A3", gb_strict_margin=True, view_scale=1.0)
+            s_bad.draw_border_and_title_block(title="测试轴", material="45钢", scale_text="1:1")
+            draw_stepped_shaft(
+                s_bad,
+                origin=(70.0, 180.0),
+                segments=[{"diameter": 40.0, "length": 50.0}, {"diameter": 50.0, "length": 60.0}],
+                scale=1.0,
+            )
+            draw_keyway_section_view(
+                s_bad,
+                center=(300.0, 180.0),
+                d_mm=40.0,
+                b_mm=12.0,
+                t1_mm=5.0,
+                scale=1.0,
+                label="A—A",
+            )
+            bad_pdf = tmp_dir / "unpaired_section.pdf"
+            s_bad.save(str(bad_pdf), audit=False)
+            rep_bad = audit_pdf(str(bad_pdf))
+            sec_errs = [it for it in rep_bad["issues"] if it["code"] == "SECTION_UNPAIRED_LABEL" and it["severity"] == "ERROR"]
+            self.assertGreaterEqual(len(sec_errs), 1)
+
+            # 2) 主视图配齐 add_section_cut(..., label="A") -> 无 SECTION_UNPAIRED_LABEL
+            s_ok = GBDrawingSheet("A3", gb_strict_margin=True, view_scale=1.0)
+            s_ok.draw_border_and_title_block(title="测试轴", material="45钢", scale_text="1:1")
+            draw_stepped_shaft(
+                s_ok,
+                origin=(70.0, 180.0),
+                segments=[{"diameter": 40.0, "length": 50.0}, {"diameter": 50.0, "length": 60.0}],
+                scale=1.0,
+            )
+            s_ok.add_section_cut(p1=(90.0, 204.0), p2=(90.0, 156.0), label="A", arrow_side="left")
+            draw_keyway_section_view(
+                s_ok,
+                center=(300.0, 180.0),
+                d_mm=40.0,
+                b_mm=12.0,
+                t1_mm=5.0,
+                scale=1.0,
+                label="A—A",
+            )
+            ok_pdf = tmp_dir / "paired_section.pdf"
+            s_ok.save(str(ok_pdf), audit=False)
+            rep_ok = audit_pdf(str(ok_pdf))
+            sec_any = [it for it in rep_ok["issues"] if it["code"] == "SECTION_UNPAIRED_LABEL"]
+            self.assertEqual(sec_any, [])
+
+    def test_audit_closed_dim_chain_detection(self) -> None:
+        from gb_drawing_kit import GBDrawingSheet
+        from gb_templates import draw_stepped_shaft
+        from gb_audit import audit_pdf
+
+        def _make_chain_pdf(path: Path, mode: str) -> None:
+            sheet = GBDrawingSheet("A3", gb_strict_margin=True, view_scale=1.0)
+            sheet.draw_border_and_title_block(title="阶梯轴", material="45钢", scale_text="1:1")
+            draw_stepped_shaft(
+                sheet,
+                origin=(100.0, 160.0),
+                segments=[
+                    {"diameter": 40.0, "length": 50.0},
+                    {"diameter": 50.0, "length": 30.0},
+                    {"diameter": 45.0, "length": 40.0},
+                ],
+                scale=1.0,
+            )
+            # 上方分段尺寸
+            if mode == "closed":
+                sheet.add_linear_dim((100.0, 180.0), (150.0, 180.0), offset=25.0, text="50")
+                sheet.add_linear_dim((150.0, 185.0), (180.0, 185.0), offset=20.0, text="30")
+                sheet.add_linear_dim((180.0, 182.5), (220.0, 182.5), offset=22.5, text="40")
+            elif mode == "open":
+                sheet.add_linear_dim((100.0, 180.0), (150.0, 180.0), offset=25.0, text="50")
+                sheet.add_linear_dim((180.0, 182.5), (220.0, 182.5), offset=22.5, text="40")
+            elif mode == "reference":
+                sheet.add_linear_dim((100.0, 180.0), (150.0, 180.0), offset=25.0, text="50")
+                sheet.add_linear_dim((150.0, 185.0), (180.0, 185.0), offset=20.0, text="(30)")
+                sheet.add_linear_dim((180.0, 182.5), (220.0, 182.5), offset=22.5, text="40")
+            # 下方总长 120
+            sheet.add_linear_dim((100.0, 140.0), (220.0, 140.0), offset=-25.0, text="120")
+            sheet.save(str(path), audit=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            p_closed = tmp_dir / "closed.pdf"
+            p_open = tmp_dir / "open.pdf"
+            p_ref = tmp_dir / "ref.pdf"
+            _make_chain_pdf(p_closed, "closed")
+            _make_chain_pdf(p_open, "open")
+            _make_chain_pdf(p_ref, "reference")
+
+            rep_closed = audit_pdf(str(p_closed))
+            closed_errs = [it for it in rep_closed["issues"] if it["code"] == "CLOSED_DIM_CHAIN" and it["severity"] == "ERROR"]
+            self.assertGreaterEqual(len(closed_errs), 1)
+
+            rep_open = audit_pdf(str(p_open))
+            self.assertEqual([it for it in rep_open["issues"] if it["code"] == "CLOSED_DIM_CHAIN"], [])
+
+            rep_ref = audit_pdf(str(p_ref))
+            self.assertEqual([it for it in rep_ref["issues"] if it["code"] == "CLOSED_DIM_CHAIN"], [])
+
+    def test_sw_read_part_feature_alerts(self) -> None:
+        import sw_read_part
+
+        cyls_worm = [
+            {"body": "Body1", "diameter_mm": 88.0, "axis": [1.0, 0.0, 0.0], "face_box_mm": [216.5, -44.0, -44.0, 318.0, 44.0, 44.0]},
+            {"body": "Body1", "diameter_mm": 40.0, "axis": [1.0, 0.0, 0.0], "face_box_mm": [0.0, -20.0, -20.0, 52.0, 20.0, 20.0]},
+            {"body": "Body1", "diameter_mm": 37.5, "axis": [1.0, 0.0, 0.0], "face_box_mm": [3.0, -18.75, -18.75, 4.7, 18.75, 18.75]},
+        ]
+        feats_worm = [
+            {"name": "螺旋线/涡状线1", "type": "Helix", "parent": None, "suppressed": False},
+            {"name": "扫描1", "type": "Sweep", "parent": None, "suppressed": False},
+            {"name": "键槽切除", "type": "ICE", "parent": None, "suppressed": False},
+        ]
+        alerts = sw_read_part._analyze_feature_alerts(cyls_worm, [], feats_worm)
+        self.assertTrue(alerts["requires_hlr_underlay"])
+        self.assertEqual(alerts["recommended_pipeline"], "export_step_then_hlr_underlay")
+        self.assertEqual(len(alerts["narrow_grooves"]), 1)
+        self.assertAlmostEqual(alerts["narrow_grooves"][0]["diameter_mm"], 37.5, places=2)
+        self.assertAlmostEqual(alerts["narrow_grooves"][0]["axial_length_mm"], 1.7, places=2)
+        cats = {cf["category"] for cf in alerts["complex_features"]}
+        self.assertIn("helical_or_swept", cats)
+        self.assertIn("keyway_or_slot_cut", cats)
+        self.assertTrue(any("螺旋" in w for w in alerts["warnings"]))
+
+        # 纯简单光轴不应触发强制 HLR 告警
+        cyls_simple = [
+            {"body": "Body1", "diameter_mm": 50.0, "axis": [1.0, 0.0, 0.0], "face_box_mm": [0.0, -25.0, -25.0, 40.0, 25.0, 25.0]},
+            {"body": "Body1", "diameter_mm": 40.0, "axis": [1.0, 0.0, 0.0], "face_box_mm": [40.0, -20.0, -20.0, 80.0, 20.0, 20.0]},
+        ]
+        feats_simple = [
+            {"name": "凸台-拉伸1", "type": "Extrusion", "parent": None, "suppressed": False},
+        ]
+        alerts_simple = sw_read_part._analyze_feature_alerts(cyls_simple, [], feats_simple)
+        self.assertFalse(alerts_simple["requires_hlr_underlay"])
+        self.assertEqual(alerts_simple["narrow_grooves"], [])
+        self.assertEqual(alerts_simple["complex_features"], [])
 
 
 if __name__ == "__main__":

@@ -127,7 +127,16 @@ def build_stepped_shaft_sheet() -> GBDrawingSheet:
         diameter_prefix=False,
     )
 
-    # 4. 右侧移出断面图（键槽断面，自动查表 GB/T 1095-2003，注意剖切字母避让基准 A/B）
+    # 4. 主视图 C—C 剖切符号 + 右侧移出断面图（键槽断面，自动查表 GB/T 1095-2003，剖切字母避让基准 A/B）
+    cut_x = boxes[2][0] + 50.0
+    sheet.add_section_cut(
+        p1=(cut_x, boxes[2][3] + 2.0),
+        p2=(cut_x, boxes[2][1] - 2.0),
+        label="C",
+        arrow_side="left",
+        cut_len=4.5,
+        arrow_len=5.0,
+    )
     sheet.draw_keyway_section_view(
         center=(328.0, 200.0),
         d_mm=38.0,

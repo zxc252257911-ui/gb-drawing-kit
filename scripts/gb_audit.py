@@ -761,6 +761,11 @@ AUDIT_RULE_I18N: dict[str, dict[str, str]] = {
         "en": "Wrong Projection Symbol",
         "en_detail": "GB/T requires first-angle projection symbol (smaller end on left of frustum, concentric circles on right).",
     },
+    "CLOSED_DIM_CHAIN": {
+        "zh": "存在封闭尺寸链",
+        "en": "Closed Dimension Chain",
+        "en_detail": "Collinear chained segment dimensions sum exactly to a parallel overall dimension; leave one non-critical segment open per GB/T 4458.4.",
+    },
 }
 
 
@@ -2482,19 +2487,23 @@ def _check_semantic_consistency(
         for sp in spans
     ]))
 
-    # 2. 剖切符号粗短画字母与剖视图标题 (X—X) 配对校验 + 基准字母避让校验
-    thick_cut_bars = [s for s in segments if s["kind"] == "solid" and s["width_mm"] >= 0.72 and 3.5 <= s["length"] <= 10.0]
-    section_view_labels: set[str] = set()
+    # 2. 剖切符号粗短画字母与剖视图标题 (X—X) 双向配对校验 + 基准字母避让校验
+    thick_cut_bars = [s for s in segments if s["kind"] == "solid" and s["width_mm"] >= 0.55 and 3.0 <= s["length"] <= 12.0]
+    section_view_labels: dict[str, tuple[float, float, float, float]] = {}
     section_cut_labels: dict[str, tuple[float, float, float, float]] = {}
+    tb_x0_guard = (inner_rect[2] - 186.0) if inner_rect is not None else (w_mm - 196.0)
+    tb_y1_guard = (inner_rect[1] + 62.0) if inner_rect is not None else 72.0
     for sp in spans:
+        cx_sp, cy_sp = sp["center"]
+        if cx_sp >= tb_x0_guard and cy_sp <= tb_y1_guard:
+            continue
         txt = sp["stripped"]
         m_sec = re.match(r"^([A-HJ-NP-Z])\s*[—\-–]{1,2}\s*\1$", txt)
         if m_sec:
-            section_view_labels.add(m_sec.group(1))
-        elif re.match(r"^[A-HJ-NP-Z]$", txt) and sp["size_pt"] >= 9.6:
-            cx, cy = sp["center"]
+            section_view_labels.setdefault(m_sec.group(1), sp["bbox"])
+        elif re.match(r"^[A-HJ-NP-Z]$", txt) and sp["size_pt"] >= 8.5:
             for bar in thick_cut_bars:
-                if _point_to_seg_dist((cx, cy), bar["p1"], bar["p2"]) <= 16.0:
+                if _point_to_seg_dist((cx_sp, cy_sp), bar["p1"], bar["p2"]) <= 18.0:
                     section_cut_labels.setdefault(txt, sp["bbox"])
                     break
 
@@ -2509,7 +2518,18 @@ def _check_semantic_consistency(
                 suggestion=f"请核对是否遗漏了剖视图标题 '{lbl}—{lbl}'",
             ))
 
-    colliding_letters = sorted(declared_datums & (set(section_cut_labels.keys()) | section_view_labels))
+    for lbl, bb in section_view_labels.items():
+        if lbl not in section_cut_labels:
+            issues.append(_make_issue(
+                "SECTION_UNPAIRED_LABEL",
+                "ERROR",
+                "standard",
+                f"检测到剖视图/移出断面标题 '{lbl}—{lbl}' 但原视图未找到对应的剖切符号 '{lbl}'",
+                bbox_mm=bb,
+                suggestion=f"按 GB/T 4458.1 / 4458.6，凡标注字母名称的剖视图或移出断面必须在原视图补画完整剖切线、投射箭头及字母 '{lbl}'",
+            ))
+
+    colliding_letters = sorted(declared_datums & (set(section_cut_labels.keys()) | set(section_view_labels.keys())))
     for cl in colliding_letters:
         bb_c = section_cut_labels.get(cl)
         if bb_c is None:
@@ -2845,6 +2865,275 @@ def _check_annotation_ergonomics(
                     bbox_mm=exp_inter,
                     suggestion="调整粗糙度/尺寸分区路由，或错开相邻引出线落点",
                 ))
+
+    # 规则 D：同轴平行尺寸封闭链检测
+    issues.extend(_check_closed_dim_chains(graphic_dim_spans, spans, segments, _in_gdt_or_datum_box))
+
+    return issues
+
+
+def _check_closed_dim_chains(
+    graphic_dim_spans: list[dict],
+    all_spans: list[dict],
+    segments: list[dict],
+    in_gdt_or_datum_box_fn,
+) -> list[dict]:
+    """检测同轴平行排布的线性尺寸是否构成封闭尺寸链（GB/T 4458.4）。"""
+    issues: list[dict] = []
+    linear_val_re = re.compile(r"^(\d+(?:\.\d+)?)(?:±\d+(?:\.\d+)?)?$")
+
+    # 识别被拆分括号包裹的参考尺寸，如 "(", "35", ")"
+    paren_spans = [sp for sp in all_spans if sp["stripped"] in ("(", ")", "()", "[", "]")]
+    line_texts: dict[Any, str] = {}
+    for sp in all_spans:
+        lid = sp.get("line_id")
+        if lid is not None:
+            line_texts[lid] = line_texts.get(lid, "") + sp["stripped"]
+
+    def _is_ref_or_boxed(sp: dict) -> bool:
+        t = sp["stripped"]
+        if any(ch in t for ch in ("(", ")", "[", "]")):
+            return True
+        lid_txt = line_texts.get(sp.get("line_id"), "").strip()
+        if (lid_txt.startswith("(") and lid_txt.endswith(")")) or (lid_txt.startswith("[") and lid_txt.endswith("]")):
+            return True
+        cx, cy = sp["center"]
+        ux, uy = sp["dir"]
+        dn = math.hypot(ux, uy) or 1.0
+        ux, uy = ux / dn, uy / dn
+        nx, ny = -uy, ux
+        has_l = False
+        has_r = False
+        for psp in paren_spans:
+            dx = psp["center"][0] - cx
+            dy = psp["center"][1] - cy
+            along = dx * ux + dy * uy
+            perp = abs(dx * nx + dy * ny)
+            if perp <= 1.5 and -10.0 <= along < -0.3 and psp["stripped"] in ("(", "["):
+                has_l = True
+            elif perp <= 1.5 and 0.3 < along <= 10.0 and psp["stripped"] in (")", "]"):
+                has_r = True
+        return has_l and has_r
+
+    thin_solids = [
+        s for s in segments
+        if s["kind"] == "solid" and 0.12 <= s["width_mm"] <= 0.36
+    ]
+
+    reported_keys: set[tuple[Any, ...]] = set()
+
+    for axis in (0, 1):
+        # axis=0: 水平尺寸（u=x, v=y）；axis=1: 竖直尺寸（u=y, v=x）
+        dim_lines: list[tuple[float, float, float]] = []
+        ext_lines: list[tuple[float, float, float]] = []
+        for s in thin_solids:
+            p1, p2 = s["p1"], s["p2"]
+            u1, v1 = (p1[0], p1[1]) if axis == 0 else (p1[1], p1[0])
+            u2, v2 = (p2[0], p2[1]) if axis == 0 else (p2[1], p2[0])
+            if abs(v2 - v1) <= 0.25 and abs(u2 - u1) >= 3.5:
+                dim_lines.append((0.5 * (v1 + v2), min(u1, u2), max(u1, u2)))
+            elif abs(u2 - u1) <= 0.25 and abs(v2 - v1) >= 3.0:
+                ext_lines.append((0.5 * (u1 + u2), min(v1, v2), max(v1, v2)))
+
+        if not dim_lines:
+            continue
+
+        # 收集同向候选线性主尺寸
+        cands: list[dict[str, Any]] = []
+        for sp in graphic_dim_spans:
+            if sp["size_pt"] <= 6.8:
+                continue
+            cx, cy = sp["center"]
+            if in_gdt_or_datum_box_fn(cx, cy):
+                continue
+            ux, uy = sp["dir"]
+            dn = math.hypot(ux, uy) or 1.0
+            dir_u = abs(ux / dn) if axis == 0 else abs(uy / dn)
+            if dir_u < 0.9:
+                continue
+            if _is_ref_or_boxed(sp):
+                continue
+            m_val = linear_val_re.match(sp["stripped"])
+            if not m_val:
+                continue
+            val = float(m_val.group(1))
+            if val <= 0.0:
+                continue
+            cu, cv = (cx, cy) if axis == 0 else (cy, cx)
+
+            # 匹配最近的承托尺寸线
+            best_dl = None
+            best_score = 1e9
+            for dv, du0, du1 in dim_lines:
+                perp_d = abs(dv - cv)
+                if perp_d > 4.8:
+                    continue
+                if not (du0 - 1.8 <= cu <= du1 + 1.8):
+                    continue
+                # 优先选择文字阅读底侧的尺寸线（水平：dv <= cv；竖直旋转90°：dv >= cv）
+                prefer_penalty = 0.0
+                if axis == 0 and dv > cv + 1.0:
+                    prefer_penalty = 2.0
+                elif axis == 1 and dv < cv - 1.0:
+                    prefer_penalty = 2.0
+                score = perp_d + prefer_penalty
+                if score < best_score:
+                    best_score = score
+                    best_dl = (dv, du0, du1)
+            if best_dl is None:
+                continue
+
+            row_v = best_dl[0]
+            # 合并同一高度上相连的尺寸线得到连续支撑区间
+            same_row_segs = sorted(
+                [(du0, du1) for dv, du0, du1 in dim_lines if abs(dv - row_v) <= 0.45],
+                key=lambda seg: seg[0],
+            )
+            merged_sups: list[list[float]] = []
+            for du0, du1 in same_row_segs:
+                if merged_sups and du0 <= merged_sups[-1][1] + 1.0:
+                    merged_sups[-1][1] = max(merged_sups[-1][1], du1)
+                else:
+                    merged_sups.append([du0, du1])
+            sup_u0, sup_u1 = best_dl[1], best_dl[2]
+            for mu0, mu1 in merged_sups:
+                if mu0 - 0.1 <= best_dl[1] and best_dl[2] <= mu1 + 0.1:
+                    sup_u0, sup_u1 = mu0, mu1
+                    break
+
+            cands.append({
+                "sp": sp,
+                "val": val,
+                "cu": cu,
+                "cv": cv,
+                "row_v": row_v,
+                "sup": (sup_u0, sup_u1),
+                "u0": None,
+                "u1": None,
+            })
+
+        if len(cands) < 3:
+            continue
+
+        # 按 row_v 聚类成平行尺寸排
+        cands.sort(key=lambda c: c["row_v"])
+        rows: list[list[dict[str, Any]]] = []
+        for c in cands:
+            if rows and abs(c["row_v"] - rows[-1][0]["row_v"]) <= 1.8:
+                rows[-1].append(c)
+            else:
+                rows.append([c])
+
+        # 在每一排内利用穿过尺寸线的细实线尺寸界线精确裁定各尺寸跨度
+        for row in rows:
+            avg_v = sum(c["row_v"] for c in row) / len(row)
+            # 按连续支撑区间分组解析（避免把同一高度不相连的两个远距离尺寸混在一起）
+            sup_groups: dict[tuple[float, float], list[dict[str, Any]]] = {}
+            for c in row:
+                key_sup = (round(c["sup"][0], 2), round(c["sup"][1], 2))
+                sup_groups.setdefault(key_sup, []).append(c)
+
+            for (su0, su1), grp in sup_groups.items():
+                raw_ext = sorted(
+                    eu for eu, ev0, ev1 in ext_lines
+                    if (su0 - 0.6 <= eu <= su1 + 0.6) and (ev0 - 0.6 <= avg_v <= ev1 + 0.6)
+                )
+                ext_us: list[float] = []
+                for eu in raw_ext:
+                    if ext_us and abs(eu - ext_us[-1]) <= 0.35:
+                        ext_us[-1] = 0.5 * (ext_us[-1] + eu)
+                    else:
+                        ext_us.append(eu)
+
+                if len(grp) == 1:
+                    c0 = grp[0]
+                    if len(ext_us) >= 2 and abs(ext_us[0] - su0) <= 6.0 and abs(ext_us[-1] - su1) <= 6.0:
+                        c0["u0"], c0["u1"] = ext_us[0], ext_us[-1]
+                    elif len(ext_us) == 2:
+                        c0["u0"], c0["u1"] = ext_us[0], ext_us[1]
+                    else:
+                        c0["u0"], c0["u1"] = su0, su1
+                    continue
+
+                if len(ext_us) >= len(grp) + 1:
+                    intervals = [(ext_us[k], ext_us[k + 1]) for k in range(len(ext_us) - 1)]
+                    used_iv: set[int] = set()
+                    # 首轮：数字中心明确位于区间内部
+                    for c in grp:
+                        inside_idx = [
+                            idx for idx, (a, b) in enumerate(intervals)
+                            if idx not in used_iv and (a - 0.3 <= c["cu"] <= b + 0.3)
+                        ]
+                        if inside_idx:
+                            best_i = min(inside_idx, key=lambda idx: intervals[idx][1] - intervals[idx][0])
+                            used_iv.add(best_i)
+                            c["u0"], c["u1"] = intervals[best_i]
+                    # 次轮：外移窄尺寸就近匹配剩余窄区间
+                    for c in grp:
+                        if c["u0"] is not None:
+                            continue
+                        rem_idx = [
+                            idx for idx, (a, b) in enumerate(intervals)
+                            if idx not in used_iv and (b - a) <= 20.0
+                        ]
+                        if rem_idx:
+                            best_i = min(
+                                rem_idx,
+                                key=lambda idx: min(abs(c["cu"] - intervals[idx][0]), abs(c["cu"] - intervals[idx][1])),
+                            )
+                            near_d = min(abs(c["cu"] - intervals[best_i][0]), abs(c["cu"] - intervals[best_i][1]))
+                            if near_d <= 16.0:
+                                used_iv.add(best_i)
+                                c["u0"], c["u1"] = intervals[best_i]
+                for c in grp:
+                    if c["u0"] is None:
+                        c["u0"], c["u1"] = su0, su1
+
+        # 检查分段链与平行总尺寸是否构成封闭尺寸链
+        row_avgs = [sum(c["row_v"] for c in r) / len(r) for r in rows]
+        for r_idx, row in enumerate(rows):
+            if len(row) < 2:
+                continue
+            r_sorted = sorted(row, key=lambda c: (c["u0"], c["u1"]))
+            n_r = len(r_sorted)
+            for i in range(n_r):
+                chain = [r_sorted[i]]
+                for j in range(i + 1, n_r):
+                    prev = chain[-1]
+                    nxt = r_sorted[j]
+                    if abs(nxt["u0"] - prev["u1"]) <= 2.5 and nxt["u1"] > prev["u1"] + 0.5:
+                        chain.append(nxt)
+                    else:
+                        break
+                    if len(chain) < 2:
+                        continue
+                    chain_sum = sum(it["val"] for it in chain)
+                    chain_u0 = chain[0]["u0"]
+                    chain_u1 = chain[-1]["u1"]
+                    tol_sum = max(0.05, 1e-3 * chain_sum)
+                    for o_idx, o_row in enumerate(rows):
+                        if o_idx == r_idx or abs(row_avgs[o_idx] - row_avgs[r_idx]) < 4.0:
+                            continue
+                        for ov in o_row:
+                            if ov["val"] < 5.0:
+                                continue
+                            if abs(ov["val"] - chain_sum) > tol_sum:
+                                continue
+                            if abs(ov["u0"] - chain_u0) <= 3.0 and abs(ov["u1"] - chain_u1) <= 3.0:
+                                dedup_key = (axis, round(chain_u0, 1), round(chain_u1, 1), round(ov["val"], 2))
+                                if dedup_key in reported_keys:
+                                    continue
+                                reported_keys.add(dedup_key)
+                                chain_txt = "+".join(it["sp"]["stripped"] for it in chain)
+                                seg_dir_name = "水平" if axis == 0 else "竖直"
+                                issues.append(_make_issue(
+                                    "CLOSED_DIM_CHAIN",
+                                    "ERROR",
+                                    "standard",
+                                    f"{seg_dir_name}方向存在封闭尺寸链：{chain_txt} = {chain_sum:g} 与平行总尺寸 '{ov['sp']['stripped']}' 完全封闭",
+                                    bbox_mm=ov["sp"]["bbox"],
+                                    suggestion="按 GB/T 4458.4 必须留空一个非关键过渡段不标（或将其改为带圆括号参考尺寸），形成开链",
+                                ))
 
     return issues
 

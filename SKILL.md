@@ -1,6 +1,6 @@
 ---
 name: gb-drawing-kit
-description: "GB/T 机械工程图 3.0 套件：用于出工程图、画工程图、三视图、机械制图、SolidWorks (.SLDPRT/.SLDASM) 自动出图、DXF/DWG 叠标与国标审图（PDF/DXF/拍照截图审图，必出红橙蓝框中文批注图）。凡涉及机械出图、SolidWorks 零件出工程图或工程图查错任务必须优先触发本技能，严禁改用桌面 GUI 操控（computer-operator）或手写 COM 探测。"
+description: "GB/T 机械工程图 3.0 套件：用于出工程图、画工程图、三视图、机械制图、STEP (.step/.stp) 跨平台无头 HLR 消隐出图、SolidWorks (.SLDPRT/.SLDASM) 自动出图、DXF/DWG 叠标与国标审图（PDF/DXF/拍照截图审图，必出红橙蓝框中文批注图）。凡涉及机械出图、STEP/SolidWorks 零件出工程图或工程图查错任务必须优先触发本技能，严禁改用桌面 GUI 操控（computer-operator）或手写 COM 探测。"
 ---
 
 # 机械工程图 3.0 套件
@@ -22,7 +22,7 @@ description: "GB/T 机械工程图 3.0 套件：用于出工程图、画工程�
 1. **核心能力**：面向机械工程图绘制、手工抄图参考、标准交付件导出与国标/版面自动审图，可一步生成矢量 **PDF**、**300DPI PNG** 及严格分层的真尺寸 **DXF/DWG**，并针对 PDF/DXF/拍照截图生成高清红/橙/蓝框中文错误批注图。
 2. **Python 环境与字体**：
    - 运行 Python 时设置 `PYTHONUTF8=1`，依赖 `ezdxf`、`matplotlib`、`pymupdf`、`PIL`、`numpy`、`fontTools`；Windows 下执行 `python -m pip install -e "<skill目录>"` 或 `python -m pip install -r "<skill目录>/requirements.txt"` 时已自动安装 `pywin32`（用于直读 `.SLDPRT`/`.SLDASM`）。**多 Python 环境下务必使用 `python -m pip`（而非裸 `pip`）**，确保依赖装进当前运行脚本的同一个 Python 解释器。
-   - **路径调用规范**：工作目录往往不是技能根目录，命令中优先使用已安装的 CLI（`sw-read-part`、`gb-audit`、`dxf-summary`）或传入 `<skill目录>/scripts/...` 的完整绝对路径，不要直接假设当前目录存在 `scripts/`。
+   - **路径调用规范**：工作目录往往不是技能根目录，命令中优先使用已安装的 CLI（`step-read-part`、`sw-read-part`、`gb-audit`、`dxf-summary`）或传入 `<skill目录>/scripts/...` 的完整绝对路径，不要直接假设当前目录存在 `scripts/`。
    - 跨平台优先自动探测仿宋字体（支持通过环境变量 `GB_DRAWING_FONT` 显式指定字体路径；Linux/macOS 可搭配开源 `FandolFang` 或 Noto CJK），矢量 PDF 内嵌 Type42 字体。
 3. **五条止损红线**：
    - **禁止交互式 CAD/GUI 建图与逐条标注**：不要通过外部 CAD COM/MCP 接口逐条创建尺寸、公差、粗糙度或剖面；**严禁调用桌面 GUI 操控工具（如 `computer operator` / 模拟鼠标键盘点击）在 SolidWorks 等 CAD 界面中新建工程图、拖放视图或手动标注**。
@@ -47,6 +47,7 @@ description: "GB/T 机械工程图 3.0 套件：用于出工程图、画工程�
 | `dxf_summary.py` | DXF 视图聚类与几何摘要 | `summarize_dxf` |
 | `dxf_to_dwg.py` | 无头 DXF→DWG 转换桥接 | `discover_dwg_converters`, `convert_dxf_to_dwg` |
 | `gb_spatial_cutting.py` | 空间正交平面斜切三维建模 | `ToolAnglesSpec`, `build_oblique_cutter_body`, `verify_tool_angles`, `export_polyhedron_step` |
+| `step_read_part.py` | 跨平台无头只读解析 `.step`/`.stp` 特征、第一角精确 HLR 消隐分层 DXF 导出与 4 视图预览 | `check_step_environment`, `read_step_part`, `collect_step_summary`, `project_shape_hlr`, `export_step_hlr_dxf`, `export_step_previews` |
 | `sw_read_part.py` | SolidWorks `.SLDPRT`/`.SLDASM` 跨客户端只读提取（支持 `--active` 直读当前窗口模型） | `read_solidworks_part`, `read_active_solidworks_part`, `collect_part_summary`, `export_preview_views`, `export_step_readonly` |
 | `install_skill.py` | 跨客户端 Skill 一键安装、路径纠偏与依赖体检 | `discover_skill_targets`, `install_skill_to_target`, `check_python_environment` |
 
@@ -83,32 +84,44 @@ description: "GB/T 机械工程图 3.0 套件：用于出工程图、画工程�
 
 ---
 
-## 出图标准流程（四种输入模式）
+## 出图标准流程（五种输入模式）
 
-1. **已有 `.SLDPRT` / `.SLDASM` 三维模型（最常见）**：
+1. **已有 `.step` / `.stp` 通用三维模型（跨平台推荐，免装商业 CAD）**：
+   - 使用内置 OpenCASCADE (OCP) 无头解析脚本一次性提取包围盒、体积、同轴阶梯段、孔群、平键槽、倒角及第一角精确 HLR 消隐分层 `.dxf` 底图与 4 视图预览：
+     ```powershell
+     python -X utf8 "<skill目录>/scripts/step_read_part.py" "<输入.step>" --out "<摘要.json>" --preview-dir "<临时预览目录>" --dxf-out "<底图.dxf>"
+     ```
+     （建议在已安装 `[step]` 可选依赖的 Python 3.10~3.12 虚拟环境中通过 `step-read-part` 命令或该环境 Python 运行；需要隐藏轮廓虚线层时追加 `--with-hidden`。）
+   - **底图叠加与防坑守则**：
+     - ① 使用 `summary["hlr_dxf"]["views"]["front"]["bbox_mm"]` 的前两项作为 `GBDrawingSheet.draw_dxf_underlay(..., source_origin=...)` 的对齐原点，并用 `clip_box_mm` 作 `clip_box`，防止中心线出头引入平移偏差；
+     - ② 外置竖直直径标注必须传入实体轮廓端面坐标 `x` 与 `ext_offset`，由引擎自动生成水平尺寸界线；
+     - ③ 对螺旋齿/断续轮廓（如蜗杆/花键），必须逐段扫描 DXF 轮廓获取真实平顶区间再落点粗糙度与跳动箭头，防止落入齿槽浮空；
+     - ④ **缺少 OCP 时优雅降级**：若 `step_read_part.py` 返回 `MISSING_OCP`，提示在 Python 3.10~3.12 虚拟环境中执行 `pip install -e ".[step]"`，或退回 `.DXF`/参数出图模式，严禁切去桌面 GUI。
+2. **已有 `.SLDPRT` / `.SLDASM` 三维模型**：
    - 有 `solidworks-automation` MCP 时，按其只读接口读取尺寸、特征与几何摘要；
-   - **无 MCP 的桌面客户端（如豆包等）直接运行内置只读脚本**一次性提取尺寸、特征树、包围盒、B-Rep 圆柱/孔面及多视角预览图：
+   - **无 MCP 的桌面客户端（如豆包等）直接运行内置只读脚本**一次性提取尺寸、特征树、包围盒、B-Rep 圆柱/孔面、多视角预览图并同步导出 `.step`：
      - **已知文件路径**：
        ```powershell
-       python -X utf8 "<skill目录>/scripts/sw_read_part.py" "<输入.SLDPRT>" --json --preview-dir "<临时预览目录>" --out "<摘要.json>"
+       python -X utf8 "<skill目录>/scripts/sw_read_part.py" "<输入.SLDPRT>" --json --preview-dir "<临时预览目录>" --export-step "<临时.step>" --out "<摘要.json>"
        ```
      - **用户未给路径、SolidWorks 已打开模型（例如仅说“出工程图”）**：直接读取当前活动文档：
        ```powershell
-       python -X utf8 "<skill目录>/scripts/sw_read_part.py" --active --json --preview-dir "<临时预览目录>" --out "<摘要.json>"
+       python -X utf8 "<skill目录>/scripts/sw_read_part.py" --active --json --preview-dir "<临时预览目录>" --export-step "<临时.step>" --out "<摘要.json>"
        ```
-   - **严禁**自己手写 COM 探测脚本，**严禁**调用桌面 GUI（`computer operator`）打开 SolidWorks 新建工程图或手动点击标注；拿到 JSON 尺寸与预览图后立即脱离 SolidWorks，使用 `GBDrawingSheet` 直接离线出矢量 `.pdf` + `300DPI .png` + 分层真尺寸 `.dxf` 并通过 `--strict` 审图与视觉复核。
-   - **环境缺失与无 SW 优雅降级**：若 `sw_read_part.py` 返回 `MISSING_PYWIN32`，执行 `python -m pip install pywin32` 后重试；若返回 `UNSUPPORTED_OS`、`SW_NOT_INSTALLED_OR_UNAVAILABLE`、`SW_NOT_RUNNING` 或 `SW_NO_ACTIVE_DOCUMENT`，**立即停止重试、禁止切换 GUI 操作**，改向用户索取文件路径、`.DXF` 底图、尺寸参数或三视图截图走模式 2/3 出图。
-2. **已有工程图或 `.dxf` 底图（推荐）**：
+   - **HLR 真实轮廓强约束（防退化为光轴简图）**：拿到 `<摘要.json>` 后必须检查 `feature_alerts`。凡 `requires_hlr_underlay=True`（或模型含螺旋齿/扫描/放样/平键槽/窄退刀槽/非对称腔体等非纯光阶梯特征），**严禁退化为纯参数矩形块或光轴模板**，必须使用导出的 `<临时.step>` 调用 `step_read_part.py`（在支持 OpenCASCADE/OCP 的 Python 3.10~3.12 环境中通过 `step-read-part` 或对应环境运行 `step_read_part.py`）生成第一角精确 HLR 消隐 `.dxf` 底图，再以 `GBDrawingSheet.draw_dxf_underlay(...)` 叠加国标标注；仅当本机彻底缺少 OCP 且用户确认降级时才可退回参数模板，并在交付说明中如实注明“已降级简化”。
+   - **严禁**自己手写 COM 探测脚本，**严禁**调用桌面 GUI（`computer operator`）打开 SolidWorks 新建工程图或手动点击标注；拿到 JSON 与 STEP/HLR 底图后立即脱离 SolidWorks，使用 `GBDrawingSheet` 直接离线出矢量 `.pdf` + `300DPI .png` + 分层真尺寸 `.dxf` 并通过 `--strict` 审图与视觉复核。
+   - **环境缺失与无 SW 优雅降级**：若 `sw_read_part.py` 返回 `MISSING_PYWIN32`，执行 `python -m pip install pywin32` 后重试；若返回 `UNSUPPORTED_OS`、`SW_NOT_INSTALLED_OR_UNAVAILABLE`、`SW_NOT_RUNNING` 或 `SW_NO_ACTIVE_DOCUMENT`，**立即停止重试、禁止切换 GUI 操作**，改向用户索取文件路径、`.step`/`.DXF` 底图、尺寸参数或三视图截图走对应模式出图。
+3. **已有工程图或 `.dxf` 底图（推荐）**：
    - 若输入为三维工程图源文件（`.SLDDRW`），先通过可用的外部 CAD 导出工具一次性无损导出 `.dxf`，随即脱离外部 CAD。
    - 运行几何摘要提取关键视图包围盒与圆心/边界坐标：
      ```powershell
      python -X utf8 "<skill目录>/scripts/dxf_summary.py" "<输入.dxf>" --json
      ```
    - 用 `GBDrawingSheet.draw_dxf_underlay(...)` 载入底图（非 1:1 视图使用 `with sheet.scaled_view(scale):`），叠加国标标注后调用 `sheet.save(..., dxf_path=..., dwg_path=..., audit=True)`。
-3. **纯参数 / 几何说明（无 3D 模型或 DXF）**：
+4. **纯参数 / 几何说明（无 3D 模型或 DXF）**：
    - 直接调用 `gb_templates` 与 `gb_tables` 中的参数化模板在真实毫米坐标下绘图并一步导出审图。
-4. **明确要求交付 `.SLDDRW` 或 `.DWG` 源文件**：
-   - `.SLDDRW` 仅在用户**明确点名**要求 `.SLDDRW` 源文件时才按对应宿主工具链规范生成主视图与常规尺寸并导出 PDF 复核碰撞，不陷入复杂接口试错；未明确要求源文件时一律走模式 1 离线出图。
+5. **明确要求交付 `.SLDDRW` 或 `.DWG` 源文件**：
+   - `.SLDDRW` 仅在用户**明确点名**要求 `.SLDDRW` 源文件时才按对应宿主工具链规范生成主视图与常规尺寸并导出 PDF 复核碰撞，不陷入复杂接口试错；未明确要求源文件时一律走模式 1/2 离线出图。
    - `.DWG` 优先由 `GBDrawingSheet.save(..., dxf_path=..., dwg_path=...)` 导出同构分层国标 DXF 并经 `dxf_to_dwg` 无头转换。
 
 ---
@@ -129,5 +142,9 @@ description: "GB/T 机械工程图 3.0 套件：用于出工程图、画工程�
 
 ### 交付前强制自检清单
 1. **含审图 / 查错任务时**：核对 `<原图名>_审图批注.png` 已落盘且经图像查看确认框位清晰不压字，正文清单编号 `#1 ~ #N` 与批注图完全一致；
-2. **含出图 / 改图任务时**：核对新版 `.pdf` / `.png` / `.dxf`（按需 `.dwg`）均已通过 `--strict`（`ERROR=0`）并经视觉复核；
+2. **含出图 / 改图任务时**：
+   - 核对新版 `.pdf` / `.png` / `.dxf`（按需 `.dwg`）均已通过 `--strict`（`ERROR=0`）并经视觉复核；
+   - 核对所有带字母的剖视图/移出断面（如 `A—A`、`C—C`）均已在主视图配齐对应剖切符号与箭头，且投影开口方向符合第一角投影；
+   - 核对轴向/竖向尺寸链严格开链（严禁分段之和等于平行总长）；
+   - 若为蜗杆/齿轮/花键等精密传动件，核对已体现真实 HLR 轮廓、参数表、轴承颈配合与公共基准、键槽定位及窄槽局部放大图；原模型未附带材质/公差而按国标惯例预置的项目，在交付说明中明确提示投产前按工况复核；
 3. **收尾清理**：删除临时切片目录与临时 `issues.json`，再向用户交付完整产物路径。

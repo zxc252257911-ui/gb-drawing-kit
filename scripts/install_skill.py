@@ -24,11 +24,10 @@ _CORE_TOP_FILES = (
     "README_EN.md",
 )
 _CORE_DIRS = ("references", "scripts", "examples", "tests")
-_IGNORED_REL_FILES = {
-    Path("scripts/step_read_part.py"),
-}
+_IGNORED_REL_FILES: set[Path] = set()
 _ALWAYS_INCLUDE_REL_FILES = {
     Path("scripts/install_skill.py"),
+    Path("scripts/step_read_part.py"),
 }
 _IGNORE_NAMES = {
     ".git",
