@@ -59,16 +59,16 @@
 ```bash
 git clone https://github.com/zxc252257911-ui/gb-drawing-kit.git
 cd gb-drawing-kit
-pip install -e .
+python -m pip install -e .
 ```
 
 或仅安装运行依赖直接运行脚本：
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-> Windows 下执行上述任一安装命令会自动安装 `pywin32`（macOS/Linux 自动跳过），安装有 SolidWorks 的电脑即可无需任何 MCP 直接通过 `sw-read-part --check-env` 或 `scripts/sw_read_part.py` 只读提取 `.SLDPRT`/`.SLDASM` 尺寸；未安装 SolidWorks 或非 Windows 环境会自动降级至参数出图、DXF 叠标与跨平台审图。
+> 强烈建议使用 `python -m pip`（而非裸 `pip`），以确保依赖安装到你实际调用 `python` 的同一个解释器中（尤其在客户端内置沙箱 Python 与系统 Python 共存时）。Windows 下执行上述任一安装命令会自动安装 `pywin32`（macOS/Linux 自动跳过），安装有 SolidWorks 的电脑即可无需任何 MCP 直接通过 `sw-read-part --check-env`、`sw-read-part --active`（直读当前窗口零件）或 `scripts/sw_read_part.py <零件.SLDPRT>` 只读提取尺寸、特征与多视角预览图；未安装 SolidWorks 或非 Windows 环境会自动降级至参数出图、DXF 叠标与跨平台审图。
 
 ### 方式一：生成国标工程图（Python API & 示例）
 
@@ -143,7 +143,22 @@ python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 
 ### 方式三：作为 AI Agent Skill 使用
 
-将仓库目录放入 Claude Code / Cursor / Codex / Antigravity 的 Skill 目录，或在对话中引用 [SKILL.md](SKILL.md)，即可直接用自然语言调用上述全部出图模板、DXF 底图叠加流程与 `gb-audit` 审图流水线。
+推荐使用仓库内置的一键安装与体检脚本，自动把本 Skill 安装到本机已探测到的 AI 客户端真实目录（并检测多 Python 解释器或误装路径冲突）：
+
+```bash
+python -X utf8 scripts/install_skill.py --target auto --install-deps
+python -X utf8 scripts/install_skill.py --check
+```
+
+#### 各 AI 客户端真实 Skill 目录对照表
+
+| 客户端 | 真实 Skill 目录 | 常见避坑说明 |
+| :--- | :--- | :--- |
+| **豆包桌面端 (Windows)** | `%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\gb-drawing-kit` | **切勿装到 `~/Doubao/skills/`**，否则豆包新建对话不会自动扫描加载；安装后请新开对话触发 |
+| **Antigravity** | `~/.gemini/config/skills/gb-drawing-kit` | 支持工作区及全局技能自动发现 |
+| **Claude Code** | `~/.claude/skills/gb-drawing-kit` | 也可通过 `--target claude` 一键复制 |
+| **Codex** | `~/.codex/skills/gb-drawing-kit` | 可通过 `--target codex` 一键复制 |
+| **Cursor** | `~/.cursor/skills/gb-drawing-kit` | 也可在项目上下文中直接引用 [SKILL.md](SKILL.md) |
 
 ---
 

@@ -1172,6 +1172,219 @@ class TestGBDrawingKit(unittest.TestCase):
         self.assertTrue(sw_data["remediation"])
         self.assertTrue(len(sw_data["fallback_options"]) >= 1)
 
+    def test_sw_read_part_active_and_typelib_fallback(self) -> None:
+        import io
+        import json
+        import sw_read_part
+
+        fake_pythoncom = types.SimpleNamespace(
+            CoInitialize=lambda: None,
+            VT_BYREF=0x4000,
+            VT_I4=3,
+            VT_DISPATCH=9,
+        )
+
+        class _FakeChild:
+            _oleobj_ = object()
+
+        class _WrappedChild:
+            def __init__(self, inner):
+                self._inner = inner
+
+        class _FakeDoc:
+            def __init__(self, doc_type=1, path=r"C:\Temp\17.SLDPRT", title="17"):
+                self._doc_type = doc_type
+                self._path = path
+                self._title = title
+
+            def GetType(self):
+                return self._doc_type
+
+            def GetPathName(self):
+                return self._path
+
+            def GetTitle(self):
+                return self._title
+
+            def GetConfigurationNames(self):
+                return ("Default",)
+
+            def GetBodies2(self, _t, _v):
+                return ()
+
+            def GetPartBox(self, _v):
+                return (0, 0, 0, 0.1, 0.05, 0.05)
+
+            def FirstFeature(self):
+                return None
+
+        class _FakeSW:
+            RevisionNumber = "33.3.0"
+
+            def __init__(self, *, active=None, docs=()):
+                self._active = active
+                self._docs = docs
+                self.closed_titles = []
+                self.visible_set = False
+
+            @property
+            def Visible(self):
+                return self.visible_set
+
+            @Visible.setter
+            def Visible(self, val):
+                self.visible_set = bool(val)
+
+            @property
+            def ActiveDoc(self):
+                return self._active
+
+            def GetDocuments(self):
+                return self._docs
+
+            def GetOpenDocumentByName(self, _path):
+                return None
+
+            def OpenDoc6(self, *args):
+                raise AssertionError("已打开文档不应重复调用 OpenDoc6")
+
+            def CloseDoc(self, title):
+                self.closed_titles.append(title)
+
+        def _fake_dumb_dispatch(ole, prog_id):
+            if prog_id == "SldWorks.Dispatch":
+                return _WrappedChild(ole)
+            return ole
+
+        # 1) 验证 get_com_member 自动包装带 _oleobj_ 的子 COM 对象
+        holder = types.SimpleNamespace(child=lambda: _FakeChild())
+        fake_win32_child = types.SimpleNamespace(
+            dynamic=types.SimpleNamespace(DumbDispatch=_fake_dumb_dispatch)
+        )
+        with mock.patch.object(sw_read_part, "_import_com_dependencies", return_value=(fake_pythoncom, fake_win32_child, object)):
+            wrapped = sw_read_part.get_com_member(holder, "child")
+        self.assertIsInstance(wrapped, _WrappedChild)
+
+        # 2) 验证 GetActiveObject 报 TYPE_E_ELEMENTNOTFOUND 且进程运行中时，回退 Dispatch 附着读取活动零件且不 CloseDoc
+        doc1 = _FakeDoc(doc_type=1, path=r"C:\Users\LI\Desktop\17.SLDPRT", title="17")
+        sw_active = _FakeSW(active=doc1)
+
+        def _raise_type_elem(_prog):
+            raise RuntimeError("(-2147319765, 'Element not found (TYPE_E_ELEMENTNOTFOUND)', None, None)")
+
+        fake_win32 = types.SimpleNamespace(
+            GetActiveObject=_raise_type_elem,
+            dynamic=types.SimpleNamespace(
+                Dispatch=lambda _prog: sw_active,
+                DumbDispatch=lambda obj, _pid: obj,
+            ),
+        )
+        buf = io.StringIO()
+        with mock.patch.object(sw_read_part.os, "name", "nt"), \
+             mock.patch.object(sw_read_part, "_import_com_dependencies", return_value=(fake_pythoncom, fake_win32, object)), \
+             mock.patch.object(sw_read_part, "_is_solidworks_process_running", return_value=True), \
+             mock.patch("sys.stdout", buf):
+            rc = sw_read_part.main(["--active", "--json"])
+        self.assertEqual(rc, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(payload["title"], "17")
+        self.assertTrue(payload["was_already_open"])
+        self.assertEqual(sw_active.closed_titles, [])
+        self.assertFalse(sw_active.visible_set)
+
+        # 3) ActiveDoc 为空时从 GetDocuments() 选中零件；无打开文档时返回 SW_NO_ACTIVE_DOCUMENT
+        sw_from_list = _FakeSW(active=None, docs=(_FakeDoc(doc_type=3, title="drw"), doc1))
+        fake_win32_list = types.SimpleNamespace(
+            GetActiveObject=lambda _p: sw_from_list,
+            dynamic=types.SimpleNamespace(DumbDispatch=lambda obj, _pid: obj),
+        )
+        with mock.patch.object(sw_read_part.os, "name", "nt"), \
+             mock.patch.object(sw_read_part, "_import_com_dependencies", return_value=(fake_pythoncom, fake_win32_list, object)), \
+             mock.patch.object(sw_read_part, "_is_solidworks_process_running", return_value=True):
+            res_list = sw_read_part.read_active_solidworks_part()
+        self.assertEqual(res_list["title"], "17")
+
+        sw_empty = _FakeSW(active=None, docs=())
+        fake_win32_empty = types.SimpleNamespace(
+            GetActiveObject=lambda _p: sw_empty,
+            dynamic=types.SimpleNamespace(DumbDispatch=lambda obj, _pid: obj),
+        )
+        buf_no_doc = io.StringIO()
+        err_no_doc = io.StringIO()
+        with mock.patch.object(sw_read_part.os, "name", "nt"), \
+             mock.patch.object(sw_read_part, "_import_com_dependencies", return_value=(fake_pythoncom, fake_win32_empty, object)), \
+             mock.patch("sys.stdout", buf_no_doc), \
+             mock.patch("sys.stderr", err_no_doc):
+            rc_empty = sw_read_part.main(["--active", "--json"])
+        self.assertEqual(rc_empty, 2)
+        self.assertEqual(json.loads(buf_no_doc.getvalue())["error_code"], "SW_NO_ACTIVE_DOCUMENT")
+
+        # 4) _open_document_readonly 通过 normcase 路径复用已打开文档，不调用 OpenDoc6
+        with tempfile.TemporaryDirectory() as tmp:
+            part_file = Path(tmp) / "17.SLDPRT"
+            part_file.write_bytes(b"mock")
+            doc_open = _FakeDoc(doc_type=1, path=str(part_file).lower(), title="17")
+            sw_reuse = _FakeSW(active=doc_open)
+            model, was_open = sw_read_part._open_document_readonly(
+                sw_reuse,
+                part_file,
+                pythoncom=fake_pythoncom,
+                win32com_client=fake_win32_list,
+                VARIANT=object,
+            )
+            self.assertTrue(was_open)
+            self.assertIs(model, doc_open)
+
+    def test_install_skill_discovery_and_install(self) -> None:
+        import install_skill
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            localapp = root / "localappdata"
+
+            # 构造豆包真实目录与常见误装目录、Claude 目录
+            doubao_ws = localapp / "Doubao" / "User Data" / "Default" / ".doubao" / "agent_mode" / "workspace"
+            doubao_ws.mkdir(parents=True)
+            (home / "Doubao" / "skills" / "gb-drawing-kit").mkdir(parents=True)
+            (home / ".claude").mkdir(parents=True)
+
+            disc = install_skill.discover_skill_targets(
+                home=home,
+                localappdata=localapp,
+                platform_name="nt",
+            )
+            self.assertTrue(disc["clients"]["doubao"]["client_detected"])
+            self.assertTrue(disc["clients"]["claude"]["client_detected"])
+            self.assertTrue(disc["clients"]["doubao"]["misplaced_dir"].endswith(str(Path("Doubao") / "skills" / "gb-drawing-kit")))
+            self.assertTrue(any(".user_skills" in w for w in disc["warnings"]))
+
+            repo_root = Path(__file__).resolve().parent.parent
+            dry_res = install_skill.install_skill_to_target(
+                repo_root,
+                disc["clients"]["doubao"]["target_parent"],
+                dry_run=True,
+            )
+            self.assertEqual(dry_res["status"], "dry_run")
+            self.assertGreater(dry_res["copied_files"], 5)
+            self.assertFalse((Path(disc["clients"]["doubao"]["target_dir"]) / "SKILL.md").exists())
+
+            inst_res = install_skill.install_skill_to_target(
+                repo_root,
+                disc["clients"]["doubao"]["target_parent"],
+                dry_run=False,
+            )
+            self.assertEqual(inst_res["status"], "installed")
+            self.assertTrue(inst_res["verified"])
+            self.assertTrue((Path(disc["clients"]["doubao"]["target_dir"]) / "SKILL.md").is_file())
+            self.assertTrue((Path(disc["clients"]["doubao"]["target_dir"]) / "scripts" / "install_skill.py").is_file())
+            self.assertFalse((Path(disc["clients"]["doubao"]["target_dir"]) / "scripts" / "step_read_part.py").exists())
+
+            # 源目录与目标目录相同时返回 already_in_place
+            same_res = install_skill.install_skill_to_target(repo_root, repo_root.parent)
+            self.assertEqual(same_res["status"], "already_in_place")
+            self.assertTrue(same_res["verified"])
+
 
 if __name__ == "__main__":
     unittest.main()

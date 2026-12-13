@@ -172,10 +172,24 @@ def _import_com_dependencies():
         raise SolidWorksUnavailableError(
             "MISSING_PYWIN32",
             f"缺少 Windows COM 依赖 pywin32: {exc}",
-            remediation="请先运行 pip install pywin32，然后重试读取 .SLDPRT。",
+            remediation="请先运行 python -m pip install pywin32（或 pip install pywin32），然后重试读取 .SLDPRT。",
         ) from exc
 
     return pythoncom, win32com.client, VARIANT
+
+
+def _wrap_com_result(value: Any, win32com_client: Any = None) -> Any:
+    """将带 _oleobj_ 的子 COM 对象转为纯动态代理，防止 gen_py 污染。"""
+    if value is None:
+        return None
+    if getattr(value, "_oleobj_", None) is None:
+        return value
+    if win32com_client is None:
+        _, win32com_client, _ = _import_com_dependencies()
+    cdispatch_cls = getattr(getattr(win32com_client, "dynamic", None), "CDispatch", None)
+    if isinstance(cdispatch_cls, type) and isinstance(value, cdispatch_cls):
+        return value
+    return _to_dynamic_dispatch(value, "SldWorks.Dispatch", win32com_client)
 
 
 def get_com_member(obj: Any, attr_name: str, *args: Any, default: Any = _UNSET) -> Any:
@@ -188,13 +202,14 @@ def get_com_member(obj: Any, attr_name: str, *args: Any, default: Any = _UNSET) 
         raise
 
     if args:
-        return member(*args)
+        return _wrap_com_result(member(*args))
     try:
-        return member() if callable(member) else member
+        res = member() if callable(member) else member
+        return _wrap_com_result(res)
     except Exception as exc:
         message = str(exc)
         if "-2147352573" in message or "找不到成员" in message or "Member not found" in message:
-            return member
+            return _wrap_com_result(member)
         if default is not _UNSET:
             return default
         raise
@@ -217,6 +232,57 @@ def _to_dynamic_dispatch(
         return win32com_client.dynamic.DumbDispatch(ole_object, prog_id)
     except Exception:
         return obj
+
+
+def _is_solidworks_process_running() -> bool:
+    """纯只读检测 Windows 上是否有 sldworks.exe 正在运行（不触发 COM 启动）。"""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        TH32CS_SNAPPROCESS = 0x00000002
+        INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+        kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        kernel32.Process32NextW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snap or snap == INVALID_HANDLE_VALUE:
+            return False
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                if str(entry.szExeFile).strip().lower() == "sldworks.exe":
+                    return True
+                ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+            return False
+        finally:
+            kernel32.CloseHandle(snap)
+    except Exception:
+        return False
 
 
 def _safe_float(value: Any) -> float | None:
@@ -244,7 +310,7 @@ def _connect_solidworks(
     pythoncom: Any = None,
     win32com_client: Any = None,
 ) -> Any:
-    """连接运行中的 SolidWorks，必要时以纯动态 Dispatch 启动并等待就绪。"""
+    """连接运行中的 SolidWorks，必要时以纯动态 Dispatch 附着或启动并等待就绪。"""
     if pythoncom is None or win32com_client is None:
         pythoncom, win32com_client, _ = _import_com_dependencies()
 
@@ -260,13 +326,16 @@ def _connect_solidworks(
         sw = None
 
     if sw is None:
-        if not start_if_needed:
+        sw_running = _is_solidworks_process_running()
+        if not start_if_needed and not sw_running:
             raise SolidWorksUnavailableError(
                 "SW_NOT_RUNNING",
-                "未检测到正在运行的 SolidWorks 实例，且禁止自动启动 (--no-start)。",
+                "未检测到正在运行的 SolidWorks 实例，且禁止自动启动 (--no-start / --active)。",
                 remediation="请先手动打开 SolidWorks 或去掉 --no-start 参数后重试；如未安装 SolidWorks，请改用 .DXF/参数/截图出图。",
             )
         try:
+            # SolidWorks COM 为单实例 LocalServer：即使 GetActiveObject 因双 TypeLib 失败，
+            # 只要 sldworks.exe 已运行，dynamic.Dispatch 也会安全附着到现有实例。
             sw = win32com_client.dynamic.Dispatch("SldWorks.Application")
         except Exception as exc:
             msg = str(exc)
@@ -275,18 +344,23 @@ def _connect_solidworks(
                 "invalid class string" in lowered
                 or "无效的类字符串" in msg
                 or "-2147221005" in msg
+                or "-2147221164" in msg
+                or "0x800401f3" in lowered
                 or "co_e_classstring" in lowered
+                or "type_e_elementnotfound" in lowered
+                or "0x8002802b" in lowered
             ):
                 raise SolidWorksUnavailableError(
                     "SW_NOT_INSTALLED_OR_UNAVAILABLE",
-                    f"未检测到已安装的 SolidWorks COM 组件: {exc}",
-                    remediation="本机未检测到已安装的 SolidWorks，请改用 .DXF 底图、参数说明或三视图截图出图，严禁切去桌面 GUI 操控。",
+                    f"未检测到可用或已正确注册的 SolidWorks COM 组件: {exc}",
+                    remediation="本机未检测到可用 SolidWorks COM 组件，请改用 .DXF 底图、参数说明或三视图截图出图，严禁切去桌面 GUI 操控。",
                 ) from exc
             raise
-        try:
-            sw.Visible = True
-        except Exception:
-            pass
+        if start_if_needed and not sw_running:
+            try:
+                sw.Visible = True
+            except Exception:
+                pass
 
     sw = _to_dynamic_dispatch(sw, "SldWorks.Application", win32com_client)
 
@@ -302,6 +376,62 @@ def _connect_solidworks(
         time.sleep(0.15)
 
     raise RuntimeError(f"SolidWorks COM 实例在 {wait_timeout:.1f}s 内未就绪: {last_err}")
+
+
+def _norm_win_path(path: str | Path) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _find_open_document(sw: Any, abs_path: str, win32com_client: Any = None) -> Any:
+    """在已打开文档中查找匹配路径（先 GetOpenDocumentByName，再兜底 ActiveDoc / GetDocuments）。"""
+    try:
+        existing = get_com_member(sw, "GetOpenDocumentByName", abs_path, default=None)
+    except Exception:
+        existing = None
+    if existing is not None:
+        return _to_dynamic_dispatch(existing, "SldWorks.ModelDoc2", win32com_client)
+
+    target_norm = _norm_win_path(abs_path)
+    candidates: list[Any] = []
+    active = get_com_member(sw, "ActiveDoc", default=None)
+    if active is not None:
+        candidates.append(active)
+    try:
+        docs = get_com_member(sw, "GetDocuments", default=None) or ()
+        if isinstance(docs, (list, tuple)):
+            candidates.extend(docs)
+    except Exception:
+        pass
+
+    for doc in candidates:
+        dyn_doc = _to_dynamic_dispatch(doc, "SldWorks.ModelDoc2", win32com_client)
+        doc_path = str(get_com_member(dyn_doc, "GetPathName", default="") or "").strip()
+        if doc_path and _norm_win_path(doc_path) == target_norm:
+            return dyn_doc
+    return None
+
+
+def _get_active_document(sw: Any, *, win32com_client: Any = None) -> Any:
+    """获取当前 SolidWorks 中处于活动或已打开的零件/装配体文档。"""
+    active = get_com_member(sw, "ActiveDoc", default=None)
+    if active is not None:
+        dyn_active = _to_dynamic_dispatch(active, "SldWorks.ModelDoc2", win32com_client)
+        doc_type_id = get_com_member(dyn_active, "GetType", default=None)
+        if doc_type_id in (1, 2):
+            return dyn_active
+
+    docs = get_com_member(sw, "GetDocuments", default=None) or ()
+    for doc in docs:
+        dyn_doc = _to_dynamic_dispatch(doc, "SldWorks.ModelDoc2", win32com_client)
+        doc_type_id = get_com_member(dyn_doc, "GetType", default=None)
+        if doc_type_id in (1, 2):
+            return dyn_doc
+
+    raise SolidWorksUnavailableError(
+        "SW_NO_ACTIVE_DOCUMENT",
+        "SolidWorks 中未检测到已打开的零件或装配体文档。",
+        remediation="请先在 SolidWorks 中打开目标 .SLDPRT/.SLDASM，或改传具体文件路径；也可改用 .DXF 底图或参数出图。",
+    )
 
 
 def _open_document_readonly(
@@ -328,10 +458,7 @@ def _open_document_readonly(
     if doc_type is None:
         raise ValueError(f"不支持的 SolidWorks 文件后缀: {ext} (仅支持 .SLDPRT / .SLDASM / .SLDDRW)")
 
-    try:
-        existing = get_com_member(sw, "GetOpenDocumentByName", abs_path, default=None)
-    except Exception:
-        existing = None
+    existing = _find_open_document(sw, abs_path, win32com_client)
     if existing is not None:
         return existing, True
 
@@ -357,7 +484,7 @@ def _open_document_readonly(
         raise RuntimeError(
             f"OpenDoc6 打开失败: path={abs_path}, errors={errors.value}, warnings={warnings.value}"
         )
-    return model, False
+    return _to_dynamic_dispatch(model, "SldWorks.ModelDoc2", win32com_client), False
 
 
 def _read_custom_properties(ext: Any, config_name: str = "") -> dict[str, str]:
@@ -967,6 +1094,38 @@ def read_solidworks_part(
                 print(f"[sw_read_part] CloseDoc warning: {exc}", file=sys.stderr)
 
 
+def read_active_solidworks_part(
+    *,
+    preview_dir: str | Path | None = None,
+    views: Sequence[str] = ("front", "top", "right", "isometric"),
+    export_step: str | Path | None = None,
+    max_dimensions: int = 500,
+    include_brep: bool = True,
+) -> dict[str, Any]:
+    """只读连接运行中的 SolidWorks，直接提取当前活动零件/装配体（不自动启动、不关闭文档）。"""
+    pythoncom, win32com_client, _ = _import_com_dependencies()
+    sw = _connect_solidworks(
+        start_if_needed=False,
+        pythoncom=pythoncom,
+        win32com_client=win32com_client,
+    )
+    model = _get_active_document(sw, win32com_client=win32com_client)
+    summary = collect_part_summary(
+        model,
+        sw=sw,
+        max_dimensions=max_dimensions,
+        include_brep=include_brep,
+    )
+    summary["was_already_open"] = True
+    if preview_dir is not None:
+        summary["previews"] = export_preview_views(
+            model, preview_dir, views=views, sw=sw
+        )
+    if export_step is not None:
+        summary["step_path"] = export_step_readonly(model, export_step)
+    return summary
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="只读提取 SolidWorks .SLDPRT/.SLDASM 尺寸、特征、包围盒与多视角预览图"
@@ -980,6 +1139,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--check-env",
         action="store_true",
         help="仅检测本机是否具备直读 SolidWorks 的环境条件（不启动 SolidWorks）",
+    )
+    parser.add_argument(
+        "--active",
+        action="store_true",
+        help="直接读取当前运行中的 SolidWorks 已打开的活动零件/装配体，无需提供文件路径",
     )
     parser.add_argument("--json", action="store_true", help="向 stdout 输出紧凑 JSON")
     parser.add_argument("--out", help="将 JSON 结果同时保存至指定文件路径")
@@ -1025,22 +1189,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"提示: {env_info['remediation']}")
         return 0
 
-    if not args.part_path:
-        parser.error("需要提供 part_path 或 --check-env")
+    if not args.active and not args.part_path:
+        parser.error("需要提供 part_path、--active 或 --check-env")
 
     views = tuple(v.strip() for v in str(args.views).split(",") if v.strip())
 
     try:
-        result = read_solidworks_part(
-            args.part_path,
-            preview_dir=args.preview_dir,
-            views=views or ("front", "top", "right", "isometric"),
-            export_step=args.export_step,
-            close_if_opened=not args.keep_open,
-            start_solidworks=not args.no_start,
-            max_dimensions=max(1, int(args.max_dimensions)),
-            include_brep=not args.no_brep,
-        )
+        if args.active:
+            result = read_active_solidworks_part(
+                preview_dir=args.preview_dir,
+                views=views or ("front", "top", "right", "isometric"),
+                export_step=args.export_step,
+                max_dimensions=max(1, int(args.max_dimensions)),
+                include_brep=not args.no_brep,
+            )
+        else:
+            result = read_solidworks_part(
+                args.part_path,
+                preview_dir=args.preview_dir,
+                views=views or ("front", "top", "right", "isometric"),
+                export_step=args.export_step,
+                close_if_opened=not args.keep_open,
+                start_solidworks=not args.no_start,
+                max_dimensions=max(1, int(args.max_dimensions)),
+                include_brep=not args.no_brep,
+            )
     except SolidWorksUnavailableError as exc:
         err_payload = exc.to_dict()
         _write_json_output(err_payload, args.out, args.json)

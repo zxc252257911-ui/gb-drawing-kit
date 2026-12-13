@@ -36,6 +36,7 @@ from .sw_read_part import (
     SolidWorksUnavailableError,
     check_environment,
     collect_part_summary,
+    read_active_solidworks_part,
     read_solidworks_part,
 )
 
@@ -62,6 +63,7 @@ __all__ = [
     "lookup_keyway",
     "lookup_spline",
     "prepare_image_audit_tiles",
+    "read_active_solidworks_part",
     "read_solidworks_part",
     "render_audit_overlay",
     "render_dxf_audit_overlay",

@@ -59,16 +59,16 @@
 ```bash
 git clone https://github.com/zxc252257911-ui/gb-drawing-kit.git
 cd gb-drawing-kit
-pip install -e .
+python -m pip install -e .
 ```
 
 Or install runtime dependencies directly:
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-> On Windows, either install command automatically installs `pywin32` (skipped on macOS/Linux), enabling zero-MCP read-only `.SLDPRT`/`.SLDASM` extraction via `sw-read-part` / `scripts/sw_read_part.py` whenever SolidWorks is installed (`sw-read-part --check-env` verifies readiness). Without SolidWorks, workflows fall back cleanly to parametric drafting, DXF overlay, and drawing auditing.
+> Always prefer `python -m pip` over bare `pip` so packages are installed into the exact Python interpreter used by your agent runtime. On Windows, either install command automatically installs `pywin32` (skipped on macOS/Linux), enabling zero-MCP read-only `.SLDPRT`/`.SLDASM` extraction via `sw-read-part --check-env`, `sw-read-part --active` (for the currently open SolidWorks document), or `scripts/sw_read_part.py <part.SLDPRT>`. Without SolidWorks, workflows fall back cleanly to parametric drafting, DXF overlay, and drawing auditing.
 
 ### Option 1: Generate GB/T Engineering Drawings (Python API & Demo)
 
@@ -142,7 +142,20 @@ python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 
 ### Option 3: Use as an AI Agent Skill
 
-Load the repository into Claude Code, Cursor, Codex, or Antigravity (or reference [SKILL.md](SKILL.md) directly) to invoke all parametric templates, DXF underlay annotation flows, and `gb-audit` pipelines through natural language.
+Run the bundled cross-client installer and health checker to copy the skill into the exact directory your AI client scans (and verify Python dependencies):
+
+```bash
+python -X utf8 scripts/install_skill.py --target auto --install-deps
+python -X utf8 scripts/install_skill.py --check
+```
+
+| AI Client | Actual Skill Directory | Notes |
+| :--- | :--- | :--- |
+| **Doubao Desktop (Windows)** | `%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\gb-drawing-kit` | **Do not** place under `~/Doubao/skills/`; new chats only auto-discover `.user_skills/` |
+| **Antigravity** | `~/.gemini/config/skills/gb-drawing-kit` | Global skills directory |
+| **Claude Code** | `~/.claude/skills/gb-drawing-kit` | Install via `--target claude` |
+| **Codex** | `~/.codex/skills/gb-drawing-kit` | Install via `--target codex` |
+| **Cursor** | `~/.cursor/skills/gb-drawing-kit` | Install via `--target cursor` or reference [SKILL.md](SKILL.md) |
 
 ---
 

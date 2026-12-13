@@ -1,6 +1,6 @@
 ---
 name: gb-drawing-kit
-description: "GB/T 机械工程图 3.0 套件（参数化国标出图：矢量 PDF/PNG + 分层真尺寸 DXF/DWG + 空间斜切 STEP；跨平台国标自动审图：PDF/DXF/拍照截图审图，必出红橙蓝框中文错误批注图）。"
+description: "GB/T 机械工程图 3.0 套件：用于出工程图、画工程图、三视图、机械制图、SolidWorks (.SLDPRT/.SLDASM) 自动出图、DXF/DWG 叠标与国标审图（PDF/DXF/拍照截图审图，必出红橙蓝框中文批注图）。凡涉及机械出图、SolidWorks 零件出工程图或工程图查错任务必须优先触发本技能，严禁改用桌面 GUI 操控（computer-operator）或手写 COM 探测。"
 ---
 
 # 机械工程图 3.0 套件
@@ -21,11 +21,12 @@ description: "GB/T 机械工程图 3.0 套件（参数化国标出图：矢量 P
 
 1. **核心能力**：面向机械工程图绘制、手工抄图参考、标准交付件导出与国标/版面自动审图，可一步生成矢量 **PDF**、**300DPI PNG** 及严格分层的真尺寸 **DXF/DWG**，并针对 PDF/DXF/拍照截图生成高清红/橙/蓝框中文错误批注图。
 2. **Python 环境与字体**：
-   - 运行 Python 时设置 `PYTHONUTF8=1`，依赖 `ezdxf`、`matplotlib`、`pymupdf`、`PIL`、`numpy`、`fontTools`；Windows 下执行 `pip install -e .` 或 `pip install -r requirements.txt` 时已自动安装 `pywin32`（用于直读 `.SLDPRT`/`.SLDASM`）。
+   - 运行 Python 时设置 `PYTHONUTF8=1`，依赖 `ezdxf`、`matplotlib`、`pymupdf`、`PIL`、`numpy`、`fontTools`；Windows 下执行 `python -m pip install -e "<skill目录>"` 或 `python -m pip install -r "<skill目录>/requirements.txt"` 时已自动安装 `pywin32`（用于直读 `.SLDPRT`/`.SLDASM`）。**多 Python 环境下务必使用 `python -m pip`（而非裸 `pip`）**，确保依赖装进当前运行脚本的同一个 Python 解释器。
+   - **路径调用规范**：工作目录往往不是技能根目录，命令中优先使用已安装的 CLI（`sw-read-part`、`gb-audit`、`dxf-summary`）或传入 `<skill目录>/scripts/...` 的完整绝对路径，不要直接假设当前目录存在 `scripts/`。
    - 跨平台优先自动探测仿宋字体（支持通过环境变量 `GB_DRAWING_FONT` 显式指定字体路径；Linux/macOS 可搭配开源 `FandolFang` 或 Noto CJK），矢量 PDF 内嵌 Type42 字体。
 3. **五条止损红线**：
    - **禁止交互式 CAD/GUI 建图与逐条标注**：不要通过外部 CAD COM/MCP 接口逐条创建尺寸、公差、粗糙度或剖面；**严禁调用桌面 GUI 操控工具（如 `computer operator` / 模拟鼠标键盘点击）在 SolidWorks 等 CAD 界面中新建工程图、拖放视图或手动标注**。
-   - **`.SLDPRT`/`.SLDASM` 走现成只读提取，禁止手写 COM 探测**：有 `solidworks-automation` MCP 的宿主环境走其只读工具；**无 MCP 的桌面客户端（如豆包等）直接执行 `scripts/sw_read_part.py` 一次性读取尺寸、特征、包围盒、圆柱/孔面与多视角预览图**，严禁自己临时手写 `pywin32`/`gencache` 探测脚本，更不得因 COM 失败切去桌面 GUI 操作 SolidWorks。
+   - **`.SLDPRT`/`.SLDASM` 走现成只读提取，禁止手写 COM 探测**：有 `solidworks-automation` MCP 的宿主环境走其只读工具；**无 MCP 的桌面客户端（如豆包等）直接执行 `sw-read-part`（或 `<skill目录>/scripts/sw_read_part.py`）一次性读取尺寸、特征、包围盒、圆柱/孔面与多视角预览图**，严禁自己临时手写 `pywin32`/`gencache`/PowerShell/C# COM 探测脚本，更不得因 COM 失败切去桌面 GUI 操作 SolidWorks。
    - **已有 `.dxf` 优先叠加渲染**：先提取几何摘要，再直接用 `GBDrawingSheet` 叠加标注并导出。
    - **审图脚本优先 + 视觉复核 ≤ 2 轮**：导出后优先执行 `scripts/gb_audit.py --strict`（或 `sheet.save(..., audit=True)`），再通过图像复核 PNG，避免无效微调循环。
    - **审图必出红橙蓝错误批注图**：凡任务含审图/查错/审查诉求，缺少 `<原图名>_审图批注.png` 视为任务未完成，禁止进入收尾回复；明确区分出图内部自检用的 `--annotate-dir "<临时目录>"` 与用户交付级的 `--overlay-out "<原图名>_审图批注.png"`。
@@ -46,7 +47,8 @@ description: "GB/T 机械工程图 3.0 套件（参数化国标出图：矢量 P
 | `dxf_summary.py` | DXF 视图聚类与几何摘要 | `summarize_dxf` |
 | `dxf_to_dwg.py` | 无头 DXF→DWG 转换桥接 | `discover_dwg_converters`, `convert_dxf_to_dwg` |
 | `gb_spatial_cutting.py` | 空间正交平面斜切三维建模 | `ToolAnglesSpec`, `build_oblique_cutter_body`, `verify_tool_angles`, `export_polyhedron_step` |
-| `sw_read_part.py` | SolidWorks `.SLDPRT`/`.SLDASM` 跨客户端只读提取（尺寸/特征/包围盒/B-Rep/预览图） | `read_solidworks_part`, `collect_part_summary`, `export_preview_views`, `export_step_readonly` |
+| `sw_read_part.py` | SolidWorks `.SLDPRT`/`.SLDASM` 跨客户端只读提取（支持 `--active` 直读当前窗口模型） | `read_solidworks_part`, `read_active_solidworks_part`, `collect_part_summary`, `export_preview_views`, `export_step_readonly` |
+| `install_skill.py` | 跨客户端 Skill 一键安装、路径纠偏与依赖体检 | `discover_skill_targets`, `install_skill_to_target`, `check_python_environment` |
 
 ---
 
@@ -57,26 +59,26 @@ description: "GB/T 机械工程图 3.0 套件（参数化国标出图：矢量 P
 ### A. 矢量 PDF / DXF 审图
 - 一键执行自动审图并输出红/橙/蓝框批注图：
   ```powershell
-  python -X utf8 scripts/gb_audit.py "<输入.pdf或.dxf>" --lang zh --overlay-out "<原图名>_审图批注.png"
+  python -X utf8 "<skill目录>/scripts/gb_audit.py" "<输入.pdf或.dxf>" --lang zh --overlay-out "<原图名>_审图批注.png"
   ```
 - 若需叠加人工视觉精审补充项（如粗糙度方向、投影符号画反、语义错漏等），将补充条目（含 `bbox_norm`/`bbox_px`/`bbox_mm`、`code`、`severity`、`message`、`label_suffix`）写入临时 JSON，与自动检出项合画到同一张批注图上，并经图像查看复核框位无压字偏移：
   ```powershell
-  python -X utf8 scripts/gb_audit.py "<输入.pdf或.dxf>" --issues-json "<issues.json>" --overlay-out "<原图名>_审图批注.png" --lang zh
+  python -X utf8 "<skill目录>/scripts/gb_audit.py" "<输入.pdf或.dxf>" --issues-json "<issues.json>" --overlay-out "<原图名>_审图批注.png" --lang zh
   ```
 
 ### B. 照片 / CAD 截图 / 扫描件 PDF 审图（拍照即审闭环）
 1. 执行切片与离线画质预检（自动把竖排直径公差带顺时针旋正 90° 并放大 2 倍）：
    ```powershell
-   python -X utf8 scripts/gb_audit.py "<输入图片或扫描PDF>" --tiles-dir "<临时切片目录>" --lang zh
+   python -X utf8 "<skill目录>/scripts/gb_audit.py" "<输入图片或扫描PDF>" --tiles-dir "<临时切片目录>" --lang zh
    ```
 2. 逐张读取生成的 7 张高清局部切片，精确抄录尺寸、公差带代号及极限偏差、键槽宽/底高、材料牌号、基准与剖切字母、技术要求，并用视觉检查粗糙度 `Ra` 是否错标在横线上方、第一角投影符号是否画反；
 3. 将抄录结果喂回确定性核验引擎（严禁靠大模型心算公差或键槽深度）：
    ```powershell
-   python -X utf8 scripts/gb_audit.py --check-texts "<文本1>" "<文本2>" --material "45钢" --sections A—A B—B --datums A B --check-keyway "d=25,b=8,h=21.5,tol=0.2" --lang zh
+   python -X utf8 "<skill目录>/scripts/gb_audit.py" --check-texts "<文本1>" "<文本2>" --material "45钢" --sections A—A B—B --datums A B --check-keyway "d=25,b=8,h=21.5,tol=0.2" --lang zh
    ```
 4. **必出红橙蓝框错误批注图**：将所有视觉检出项与确定性核验项的归一化坐标 `bbox_norm`（含 `code`、`severity`、`message`、`label_suffix`）写入临时 JSON，调用 `--issues-json` + `--overlay-out` 生成高亮错误批注图，经图像查看复核框位无误后一并交付给用户（用完清理临时切片与 JSON）：
    ```powershell
-   python -X utf8 scripts/gb_audit.py "<输入图片或扫描PDF>" --issues-json "<issues.json>" --overlay-out "<原图名>_审图批注.png" --lang zh
+   python -X utf8 "<skill目录>/scripts/gb_audit.py" "<输入图片或扫描PDF>" --issues-json "<issues.json>" --overlay-out "<原图名>_审图批注.png" --lang zh
    ```
 
 ---
@@ -86,16 +88,21 @@ description: "GB/T 机械工程图 3.0 套件（参数化国标出图：矢量 P
 1. **已有 `.SLDPRT` / `.SLDASM` 三维模型（最常见）**：
    - 有 `solidworks-automation` MCP 时，按其只读接口读取尺寸、特征与几何摘要；
    - **无 MCP 的桌面客户端（如豆包等）直接运行内置只读脚本**一次性提取尺寸、特征树、包围盒、B-Rep 圆柱/孔面及多视角预览图：
-     ```powershell
-     python -X utf8 scripts/sw_read_part.py "<输入.SLDPRT>" --json --preview-dir "<临时预览目录>" --out "<摘要.json>"
-     ```
+     - **已知文件路径**：
+       ```powershell
+       python -X utf8 "<skill目录>/scripts/sw_read_part.py" "<输入.SLDPRT>" --json --preview-dir "<临时预览目录>" --out "<摘要.json>"
+       ```
+     - **用户未给路径、SolidWorks 已打开模型（例如仅说“出工程图”）**：直接读取当前活动文档：
+       ```powershell
+       python -X utf8 "<skill目录>/scripts/sw_read_part.py" --active --json --preview-dir "<临时预览目录>" --out "<摘要.json>"
+       ```
    - **严禁**自己手写 COM 探测脚本，**严禁**调用桌面 GUI（`computer operator`）打开 SolidWorks 新建工程图或手动点击标注；拿到 JSON 尺寸与预览图后立即脱离 SolidWorks，使用 `GBDrawingSheet` 直接离线出矢量 `.pdf` + `300DPI .png` + 分层真尺寸 `.dxf` 并通过 `--strict` 审图与视觉复核。
-   - **环境缺失与无 SW 优雅降级**：若 `sw_read_part.py` 返回 `MISSING_PYWIN32`，提示或协助执行 `pip install pywin32` 后重试；若返回 `UNSUPPORTED_OS` 或 `SW_NOT_INSTALLED_OR_UNAVAILABLE`，**立即停止重试、禁止切换 GUI 操作**，改向用户索取 `.DXF` 底图、尺寸参数或三视图截图走模式 2/3 出图。
+   - **环境缺失与无 SW 优雅降级**：若 `sw_read_part.py` 返回 `MISSING_PYWIN32`，执行 `python -m pip install pywin32` 后重试；若返回 `UNSUPPORTED_OS`、`SW_NOT_INSTALLED_OR_UNAVAILABLE`、`SW_NOT_RUNNING` 或 `SW_NO_ACTIVE_DOCUMENT`，**立即停止重试、禁止切换 GUI 操作**，改向用户索取文件路径、`.DXF` 底图、尺寸参数或三视图截图走模式 2/3 出图。
 2. **已有工程图或 `.dxf` 底图（推荐）**：
    - 若输入为三维工程图源文件（`.SLDDRW`），先通过可用的外部 CAD 导出工具一次性无损导出 `.dxf`，随即脱离外部 CAD。
    - 运行几何摘要提取关键视图包围盒与圆心/边界坐标：
      ```powershell
-     python scripts/dxf_summary.py "<输入.dxf>" --json
+     python -X utf8 "<skill目录>/scripts/dxf_summary.py" "<输入.dxf>" --json
      ```
    - 用 `GBDrawingSheet.draw_dxf_underlay(...)` 载入底图（非 1:1 视图使用 `with sheet.scaled_view(scale):`），叠加国标标注后调用 `sheet.save(..., dxf_path=..., dwg_path=..., audit=True)`。
 3. **纯参数 / 几何说明（无 3D 模型或 DXF）**：
@@ -116,7 +123,7 @@ description: "GB/T 机械工程图 3.0 套件（参数化国标出图：矢量 P
 4. **表面结构与材料工艺（GB/T 131-2006 / GB/T 1031-2009 / GB/T 231.1-2018）**：尖端必须从材料外指向并接触被标注表面，符号正立（底面/右面用带箭头指引线水平引出，左侧面可逆时针 90° 竖排）、保留 `Ra`/`Rz` 参数代号；**位置 `c`（工艺/涂层）在横线正上方，位置 `a`/`b`（表面结构要求，含 `U`/`L`/`max`/传输带）在横线正下方垂直排列**，位置 `d`（纹理）/位置 `e`（余量）分居符号底右/底左；`0.025~6.3 μm` 优先选 `Ra`、`Rsm`/`Rmr(c)` 禁单用；禁止标题栏上方空写 `▽ (√)`（铸件毛坯为主用 `◯√ (√)`，简化代号用 `▽y = ...`）；布氏硬度统一用 `HBW`；材料牌号、热处理硬度与技术要求（如倒角须写“**其**表面粗糙度”）须物理自洽。
 5. **自动审图与自检**：
    ```powershell
-   python -X utf8 scripts/gb_audit.py "<输出.pdf>" --strict --lang zh --annotate-dir "<临时目录>"
+   python -X utf8 "<skill目录>/scripts/gb_audit.py" "<输出.pdf>" --strict --lang zh --annotate-dir "<临时目录>"
    ```
    确认 `ERROR=0` 后再用图像查看复核 PNG；若用户需要手工抄图参考，可在回复中附带**手绘尺规抄图速查表**（汇总分段尺寸公差、键槽深度、退刀槽、形位公差、粗糙度及技术要求）。
 

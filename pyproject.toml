@@ -70,6 +70,7 @@ gb-audit = "gb_drawing_kit.gb_audit:main"
 dxf-summary = "gb_drawing_kit.dxf_summary:main"
 dxf-to-dwg = "gb_drawing_kit.dxf_to_dwg:main"
 sw-read-part = "gb_drawing_kit.sw_read_part:main"
+gb-install-skill = "gb_drawing_kit.install_skill:main"
 
 [tool.setuptools]
 packages = ["gb_drawing_kit"]
