@@ -37,7 +37,7 @@
 - **扩展几何建模**：[scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) 仅依赖 `numpy`，按 `GB/T 12204-1990` 正交平面参考系执行车刀三维凸多面体半空间斜切，直接导出标准 **ISO 10303-21 STEP AP214**（`MANIFOLD_SOLID_BREP`）实体。
 
 ### 2. 跨平台国标工程图自动审查（`gb-audit`）
-- **矢量工程图离线审查**：无需商业 CAD，支持 SolidWorks / AutoCAD / CAXA / 中望 CAD / Creo / FreeCAD 导出的 **PDF / DXF**，覆盖 **64 项**现行 GB/T 规范校验（`GB/T 1800.2-2020` 极限偏差数值核对、40+ 条废止标准代号、`4-Φ10` → `4×Φ10`、光孔/螺纹公差混用、`HBW`、材料与工艺自洽、同轴线性封闭尺寸链 `CLOSED_DIM_CHAIN` 检测）、GD&T 与剖视逻辑闭环（形状公差禁带基准、`Φ` 前缀、未定义基准引用、公差层级协调、基准/剖视字母重名冲突、双向剖切标号配对 `SECTION_UNPAIRED_LABEL`、剖面孤立悬空块检测 `SECTION_ISOLATED_HATCH_ISLAND`）与几何图面碰撞（文字压线/重叠/倒置、左上 `30°` 禁区、60° 粗糙度方向与 `Ra`、剖面线倾角、图框越界、仿宋字体内嵌与缺字检查）。
+- **矢量工程图离线审查**：无需商业 CAD，支持 SolidWorks / UG (Siemens NX) / Creo / CATIA / Inventor / AutoCAD / 中望 CAD / 浩辰 CAD / CAXA / FreeCAD 导出的 **PDF / DXF**，覆盖 **64 项**现行 GB/T 规范校验（`GB/T 1800.2-2020` 极限偏差数值核对、40+ 条废止标准代号、`4-Φ10` → `4×Φ10`、光孔/螺纹公差混用、`HBW`、材料与工艺自洽、同轴线性封闭尺寸链 `CLOSED_DIM_CHAIN` 检测）、GD&T 与剖视逻辑闭环（形状公差禁带基准、`Φ` 前缀、未定义基准引用、公差层级协调、基准/剖视字母重名冲突、双向剖切标号配对 `SECTION_UNPAIRED_LABEL`、剖面孤立悬空块检测 `SECTION_ISOLATED_HATCH_ISLAND`）与几何图面碰撞（文字压线/重叠/倒置、左上 `30°` 禁区、60° 粗糙度方向与 `Ra`、剖面线倾角、图框越界、仿宋字体内嵌与缺字检查）。
 - **照片 / 截图 / 扫描件 PDF 双轨审图**：传入 `.png`/`.jpg`/`.webp` 或无矢量文字的扫描件 PDF 时自动切换高清切片模式（含 90° 旋正竖排公差带条带）与离线画质预检，支持 `--check-texts` / `--check-keyway` 确定性查表、`--issues-json` / `--overlay-out` 绘制红橙蓝框错图，以及可选 `--vlm`（OpenAI 兼容多模态接口）直审。
 - **工程化输出**：支持 `--lang zh|en|both`、`--strict`（存在 `ERROR` 时返回非零退出码，用于 CI 卡口）、`--json` 结构化报告与 `--annotate-dir` 生成防重叠标注图。
 
@@ -49,6 +49,40 @@
   3. 用自然语言直接下达出图或审图指令，例如：
      - **出图**：「用 `gb-drawing-kit` 画一根三段阶梯轴工程图（A3 图幅，45钢，带 Φ25k6 轴颈与键槽），导出 PDF/PNG/分层 DXF 并自检到 `ERROR=0`。」
      - **审图**：「用 `gb-audit` 检查这张工程图（或这个 PDF/DXF），按现行国标输出中文红框错误批注图和修改清单。」
+
+---
+
+## 支持的软件与生态兼容矩阵
+
+`gb-drawing-kit` 采用**“上游中性文件交换（STEP / DXF / PDF / 图片）+ 离线国标出图与 64 项审图引擎”**架构，不依赖特定商业 CAD 许可或桌面 GUI 操控，主流三维与二维 CAD 均可直接配合使用。
+
+### 三维 CAD 软件兼容（3D MCAD）
+
+| 软件 / 平台 | 集成层级 | 具体用法与出图 / 审图路径 | 适用系统 |
+| :--- | :--- | :--- | :--- |
+| **SolidWorks** | **原生只读直连 + 中性文件** | 内置 `sw-read-part` 直读 `.SLDPRT` / `.SLDASM`（支持 `--active` 读取当前活动窗口与 `--export-step` 一键接力 HLR 出图）；亦兼容 `solidworks-automation` MCP | Windows（原生直读）/ 全平台（STEP） |
+| **UG / Siemens NX** | **中性文件无缝兼容** | 导出 `.step` / `.stp`（STEP214）→ `step-read-part` 无头 HLR 消隐/真实 3D 剖视出图；制图模块导出 `PDF` / `DXF` → `gb-audit` 自动审图 | Windows / macOS / Linux |
+| **PTC Creo (Pro/E)、CATIA、Autodesk Inventor、Fusion、Solid Edge** | **中性文件无缝兼容** | 导出 `.step` / `.stp`（AP203 / AP214 / AP242）无头出图，或导出 `DXF` 底图叠标 / `PDF` 审图 | Windows / macOS / Linux |
+| **中望 3D (ZW3D)、CAXA 3D、浩辰 3D 等国产三维 CAD** | **中性文件无缝兼容** | 导出 `.step` / `.stp`、`.dxf` 或 `.pdf` 即可直接执行离线出图与 64 项国标审图 | Windows / macOS / Linux |
+| **FreeCAD、Onshape、Rhino、Build123d、CadQuery** | **中性文件无缝兼容** | 导出 `.step` / `.stp` 或 `.dxf` 即可无头 HLR 出图与国标审图 | Windows / macOS / Linux |
+
+### 二维 CAD、无头 DWG 转换与跨平台审图（2D CAD & Audit）
+
+| 类别 | 支持软件 / 输入格式 | 能力说明 |
+| :--- | :--- | :--- |
+| **二维 CAD 编辑与底图复用** | AutoCAD、中望 CAD (ZWCAD)、浩辰 CAD (GstarCAD)、CAXA 电子图板、BricsCAD、DraftSight、LibreCAD、QCAD | 输出严格分层的 AutoCAD R2010 `.dxf`（及可选 `.dwg`）可直接打开二次编辑；各软件导出的 `.dxf` 也可经 `dxf-summary` + `draw_dxf_underlay` 叠加国标标注 |
+| **无头 DWG 转换器（可选）** | ODA File Converter（跨平台免费）、AutoCAD Core Console (`accoreconsole`) | `dxf-to-dwg` 自动探测并静默转换原生 `.dwg`（未安装时安全保留标准 DXF，不干扰现有 CAD 会话） |
+| **跨平台自动审图 (`gb-audit`)** | 任意 CAD 导出的矢量 `PDF` / `DXF`、扫描件 `PDF`、照片与 CAD 截图（`.png` / `.jpg` / `.jpeg` / `.webp` / `.bmp` / `.tif` / `.tiff`） | 零商业 CAD 依赖；支持 64 项国标规则、7 张高清切片预检（含竖排公差带 90° 旋正）、确定性查表与可选 OpenAI 兼容 `--vlm` 多模态直审 |
+
+### AI Agent 客户端与运行平台
+
+| 生态维度 | 支持对象 | 接入与运行说明 |
+| :--- | :--- | :--- |
+| **一键自动安装 Skill (`install_skill.py`)** | Antigravity、Claude Code、Codex、Cursor、豆包桌面端 (Doubao, Windows) | 支持 `python -X utf8 scripts/install_skill.py --target auto --install-deps` 自动探测安装与 `--check` 环境体检 |
+| **通用 AI 编程助手 & 纯 Python 环境** | Windsurf、Trae、Cline、Roo Code 等支持读取 `SKILL.md` 的工具，或任意 Python 3.10+ 环境 | 直接引用根目录 [SKILL.md](SKILL.md)，或直接使用 `gb-audit` / `step-read-part` CLI 与 Python API |
+| **操作系统** | Windows / macOS / Linux | 核心出图与审图全平台一致；STEP 无头 HLR 推荐 Python 3.10–3.12（`cadquery-ocp`）；SolidWorks 原生直读仅限 Windows |
+
+> **能力边界提示**：本套件定位为跨平台离线 GB/T 工程图引擎与审图工具，不直接向商业 CAD 原生工程图树（如 `.SLDDRW` 或 UG/Creo 原生制图文档）写入内部标注，而是统一交付 1:1 矢量 PDF、300DPI PNG 与分层 DXF/DWG 并支持跨平台审图。欢迎有 UG (NX) / Creo 等原生只读桥接需求的开发者参考 [scripts/sw_read_part.py](scripts/sw_read_part.py) 提交 PR 共建。
 
 ---
 
