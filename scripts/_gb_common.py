@@ -11,12 +11,37 @@ GB/T 机械工程图套件跨模块共享底层工具与常量。
 from __future__ import annotations
 
 from collections import deque
+import importlib.util
+import math
 import os
 from pathlib import Path
 import shutil
 import subprocess
+from typing import Sequence
 
 MM_TO_PT: float = 72.0 / 25.4
+
+
+def has_module(name: str) -> bool:
+    """安全探测指定 Python 模块是否可导入。"""
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def canonical_axis(vec: Sequence[float], digits: int = 6) -> list[float]:
+    """单位化三维方向向量，并将首个非零分量的符号归一化为正。"""
+    norm = math.sqrt(sum(float(v) * float(v) for v in vec))
+    if norm <= 1e-12:
+        return [0.0, 0.0, 0.0]
+    unit = [float(v) / norm for v in vec]
+    for comp in unit:
+        if abs(comp) > 1e-6:
+            if comp < 0:
+                unit = [-c for c in unit]
+            break
+    return [round(0.0 if abs(c) < 1e-9 else c, digits) for c in unit]
 
 SHEET_SIZES_MM: dict[str, tuple[float, float]] = {
     "A4H": (297.0, 210.0),

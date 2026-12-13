@@ -663,7 +663,7 @@ def draw_parts_list(
 
         # 竖直列线（gb_full 下，“单件”与“总计”之间竖线仅在表头下半行及数据区绘制）
         vx = bx0
-        for col_i, (cname, cw) in enumerate(cols[:-1]):
+        for _col_i, (cname, cw) in enumerate(cols[:-1]):
             vx += cw
             if gb_full and columns is None and cname == "单件":
                 if bottom_up:

@@ -766,6 +766,11 @@ AUDIT_RULE_I18N: dict[str, dict[str, str]] = {
         "en": "Closed Dimension Chain",
         "en_detail": "Collinear chained segment dimensions sum exactly to a parallel overall dimension; leave one non-critical segment open per GB/T 4458.4.",
     },
+    "SECTION_ISOLATED_HATCH_ISLAND": {
+        "zh": "剖面块悬空分离",
+        "en": "Isolated Section Hatch Island",
+        "en_detail": "Hatched section island is completely disconnected from the main body by missing visible end-face outlines across a through-hole/cavity.",
+    },
 }
 
 
@@ -861,12 +866,6 @@ def _is_white_color(col) -> bool:
     return col[0] >= 0.94 and col[1] >= 0.94 and col[2] >= 0.94
 
 
-def _is_dark_color(col) -> bool:
-    if col is None or not isinstance(col, (tuple, list)) or len(col) < 3:
-        return False
-    return max(col[:3]) <= 0.28
-
-
 def _is_monochrome(col) -> bool:
     if col is None or not isinstance(col, (tuple, list)) or len(col) < 3:
         return True
@@ -939,7 +938,7 @@ def _extract_pdf_primitives(page: pymupdf.Page, w_mm: float, h_mm: float):
         for l_idx, line in enumerate(block.get("lines", [])):
             dir_pdf = line.get("dir", (1.0, 0.0))
             dx_s, dy_s = float(dir_pdf[0]), -float(dir_pdf[1])
-            for s_idx, sp in enumerate(line.get("spans", [])):
+            for _s_idx, sp in enumerate(line.get("spans", [])):
                 txt = sp.get("text", "")
                 if not txt or not txt.strip():
                     continue
@@ -1010,12 +1009,20 @@ def _extract_pdf_primitives(page: pymupdf.Page, w_mm: float, h_mm: float):
             if not _is_monochrome(stroke):
                 draw_colors_bad.append((d_idx, stroke, rect))
 
-            def to_sheet(pt) -> tuple[float, float]:
-                return (float(pt.x) * PT_TO_MM, page_h_mm - float(pt.y) * PT_TO_MM)
+            def to_sheet(pt, _page_h: float = page_h_mm) -> tuple[float, float]:
+                return (float(pt.x) * PT_TO_MM, _page_h - float(pt.y) * PT_TO_MM)
 
-            def push_seg(pa: tuple[float, float], pb: tuple[float, float], is_curve: bool = False):
-                if active_clip is not None:
-                    clipped = _clip_segment_to_rect(pa, pb, active_clip)
+            def push_seg(
+                pa: tuple[float, float],
+                pb: tuple[float, float],
+                is_curve: bool = False,
+                _clip: tuple[float, float, float, float] | None = active_clip,
+                _d_idx: int = d_idx,
+                _w_mm: float = width_mm,
+                _kind: str = dashes_kind,
+            ):
+                if _clip is not None:
+                    clipped = _clip_segment_to_rect(pa, pb, _clip)
                     if clipped is None:
                         return
                     pa, pb = clipped
@@ -1023,12 +1030,12 @@ def _extract_pdf_primitives(page: pymupdf.Page, w_mm: float, h_mm: float):
                 min_len = 0.12 if is_curve else 0.15
                 if length >= min_len:
                     segments.append({
-                        "draw_idx": d_idx,
+                        "draw_idx": _d_idx,
                         "p1": pa,
                         "p2": pb,
                         "length": length,
-                        "width_mm": width_mm,
-                        "kind": dashes_kind,
+                        "width_mm": _w_mm,
+                        "kind": _kind,
                         "is_curve": is_curve,
                         "bbox": (min(pa[0], pb[0]), min(pa[1], pb[1]), max(pa[0], pb[0]), max(pa[1], pb[1])),
                     })
@@ -1849,6 +1856,224 @@ def _check_linetypes_and_hatch(
     return issues, stats
 
 
+def _seg_touch_or_close(
+    a1: tuple[float, float],
+    a2: tuple[float, float],
+    b1: tuple[float, float],
+    b2: tuple[float, float],
+    tol: float = 0.85,
+) -> bool:
+    """判断两条线段是否端点邻接、T 型搭接或交叉。"""
+    if _segments_cross(a1, a2, b1, b2):
+        return True
+    if (
+        _point_to_seg_dist(a1, b1, b2) <= tol
+        or _point_to_seg_dist(a2, b1, b2) <= tol
+        or _point_to_seg_dist(b1, a1, a2) <= tol
+        or _point_to_seg_dist(b2, a1, a2) <= tol
+    ):
+        return True
+    return False
+
+
+def _check_section_island_connectivity(
+    segments: list[dict],
+    spans: list[dict],
+    inner_rect: tuple[float, float, float, float] | None,
+    w_mm: float,
+    h_mm: float,
+) -> list[dict]:
+    """
+    检测全剖/旋转剖视图中同一零件被通孔或内腔割断、因漏画孔口端面可见粗实线导致的孤立悬空剖面岛（GB/T 4458.1）。
+    直接对作图区内的实体粗实线做连通分量分解，再统计各连通分量内部的剖面线，避免小剖面块被距离聚类合并。
+    """
+    # 装配图（含明细栏/零件序号关键词）通常存在多件相邻剖面，不按单一零件连通判错
+    all_texts = " ".join(sp.get("stripped", "") for sp in spans)
+    if any(kw in all_texts for kw in ("明细栏", "序号", "代号", "件数")):
+        return []
+
+    ir = inner_rect or (10.0, 5.0, w_mm - 5.0, h_mm - 5.0)
+    tb_x0 = ir[2] - 186.0
+    tb_y1 = ir[1] + 62.0
+
+    # 1. 收集作图区内的实体粗实线（过滤内图框边线与右下标题栏网格线）
+    thick_segs: list[dict] = []
+    for s in segments:
+        if s["kind"] != "solid" or s["width_mm"] < 0.35 or s["length"] < 0.8:
+            continue
+        p1, p2 = s["p1"], s["p2"]
+        mx, my = 0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1])
+        if (
+            (abs(p1[0] - p2[0]) < 0.35 and (abs(mx - ir[0]) < 1.0 or abs(mx - ir[2]) < 1.0) and s["length"] > (ir[3] - ir[1]) * 0.5)
+            or (abs(p1[1] - p2[1]) < 0.35 and (abs(my - ir[1]) < 1.0 or abs(my - ir[3]) < 1.0) and s["length"] > (ir[2] - ir[0]) * 0.5)
+        ):
+            continue
+        if mx >= tb_x0 and my <= tb_y1:
+            continue
+        thick_segs.append(s)
+
+    if len(thick_segs) < 4:
+        return []
+
+    # 2. 对实体粗实线做 BFS 连通分量分解
+    n_seg = len(thick_segs)
+    comp_id = [-1] * n_seg
+    comps: list[list[dict]] = []
+    for start in range(n_seg):
+        if comp_id[start] != -1:
+            continue
+        cid = len(comps)
+        queue = [start]
+        comp_id[start] = cid
+        members: list[dict] = []
+        head = 0
+        while head < len(queue):
+            u = queue[head]
+            head += 1
+            su = thick_segs[u]
+            members.append(su)
+            ub = su["bbox"]
+            for v in range(n_seg):
+                if comp_id[v] != -1:
+                    continue
+                sv = thick_segs[v]
+                vb = sv["bbox"]
+                if ub[2] + 1.0 < vb[0] or vb[2] + 1.0 < ub[0] or ub[3] + 1.0 < vb[1] or vb[3] + 1.0 < ub[1]:
+                    continue
+                if _seg_touch_or_close(su["p1"], su["p2"], sv["p1"], sv["p2"], tol=0.85):
+                    comp_id[v] = cid
+                    queue.append(v)
+        comps.append(members)
+
+    if len(comps) < 2:
+        return []
+
+    # 3. 收集细斜剖面线（>=1.2mm 细实线，倾角 15°~75° 或 105°~165°）
+    hatch_segs: list[tuple[dict, float]] = []
+    for s in segments:
+        if s["kind"] == "solid" and 0.14 <= s["width_mm"] <= 0.30 and 1.2 <= s["length"] <= 120.0:
+            dx = s["p2"][0] - s["p1"][0]
+            dy = s["p2"][1] - s["p1"][1]
+            ang = math.degrees(math.atan2(dy, dx)) % 180.0
+            if 15.0 <= ang <= 75.0 or 105.0 <= ang <= 165.0:
+                hatch_segs.append((s, ang))
+
+    if len(hatch_segs) < 4:
+        return []
+
+    # 4. 计算每个粗实线连通分量的包围盒与内部剖面线主倾角
+    hatched_comps: list[dict] = []
+    for members in comps:
+        xs = [p[0] for m in members for p in (m["p1"], m["p2"])]
+        ys = [p[1] for m in members for p in (m["p1"], m["p2"])]
+        bx0, by0, bx1, by1 = min(xs), min(ys), max(xs), max(ys)
+        bw, bh = bx1 - bx0, by1 - by0
+        if bw < 2.0 or bh < 2.0 or len(members) < 3:
+            continue
+        inner_angs: list[float] = []
+        for hs, ang in hatch_segs:
+            mx = 0.5 * (hs["p1"][0] + hs["p2"][0])
+            my = 0.5 * (hs["p1"][1] + hs["p2"][1])
+            if (bx0 - 0.3) <= mx <= (bx1 + 0.3) and (by0 - 0.3) <= my <= (by1 + 0.3):
+                # 确认端点也基本落在该连通分量包围盒内，排除外部尺寸引线
+                if (
+                    (bx0 - 0.8) <= hs["p1"][0] <= (bx1 + 0.8)
+                    and (bx0 - 0.8) <= hs["p2"][0] <= (bx1 + 0.8)
+                    and (by0 - 0.8) <= hs["p1"][1] <= (by1 + 0.8)
+                    and (by0 - 0.8) <= hs["p2"][1] <= (by1 + 0.8)
+                ):
+                    inner_angs.append(ang)
+        if len(inner_angs) >= 2:
+            # 过滤角度发散的普通轮廓斜线，要求至少 2 条近似平行的剖面线
+            ang_ref = sorted(inner_angs)[len(inner_angs) // 2]
+            aligned = [a for a in inner_angs if abs(a - ang_ref) <= 4.0]
+            if len(aligned) >= 2:
+                hatched_comps.append({
+                    "bbox": (bx0, by0, bx1, by1),
+                    "w": bw,
+                    "h": bh,
+                    "area": bw * bh,
+                    "angle": sum(aligned) / len(aligned),
+                    "hatch_count": len(aligned),
+                })
+
+    if len(hatched_comps) < 2:
+        return []
+
+    center_segs = [s for s in segments if s["kind"] == "center" and s["length"] >= 6.0]
+    issues: list[dict] = []
+    flagged: set[int] = set()
+
+    for i in range(len(hatched_comps)):
+        for j in range(i + 1, len(hatched_comps)):
+            hi, hj = hatched_comps[i], hatched_comps[j]
+            if abs(hi["angle"] - hj["angle"]) > 6.0:
+                continue
+
+            ix0, iy0, ix1, iy1 = hi["bbox"]
+            jx0, jy0, jx1, jy1 = hj["bbox"]
+            wi, hi_h = hi["w"], hi["h"]
+            wj, hj_h = hj["w"], hj["h"]
+
+            if max(wi, hi_h) < 3.5 and max(wj, hj_h) < 3.5:
+                continue
+
+            ov_x = min(ix1, jx1) - max(ix0, jx0)
+            ov_y = min(iy1, jy1) - max(iy0, jy0)
+            gap_y = max(iy0, jy0) - min(iy1, jy1)
+            gap_x = max(ix0, jx0) - min(ix1, jx1)
+
+            same_axial_band = (ov_x / max(1e-3, min(wi, wj)) >= 0.70) and (1.2 <= gap_y <= 15.0)
+            same_radial_band = (ov_y / max(1e-3, min(hi_h, hj_h)) >= 0.70) and (1.2 <= gap_x <= 15.0)
+            if not (same_axial_band or same_radial_band):
+                continue
+
+            # 排除跨主对称中心线镜像对称的中心通孔上下/左右两半剖面
+            if same_axial_band:
+                mid_gap = 0.5 * (max(iy0, jy0) + min(iy1, jy1))
+                ov_lo, ov_hi = max(ix0, jx0), min(ix1, jx1)
+                has_symmetry_cl = any(
+                    abs(cs["p1"][1] - cs["p2"][1]) < 0.35
+                    and abs(0.5 * (cs["p1"][1] + cs["p2"][1]) - mid_gap) <= 2.2
+                    and min(cs["p1"][0], cs["p2"][0]) <= ov_lo + 1.0
+                    and max(cs["p1"][0], cs["p2"][0]) >= ov_hi - 1.0
+                    and cs["length"] >= max(wi, wj) + 2.0
+                    for cs in center_segs
+                )
+                sym_height = 0.75 <= (hi_h / max(1e-3, hj_h)) <= 1.33
+            else:
+                mid_gap = 0.5 * (max(ix0, jx0) + min(ix1, jx1))
+                ov_lo, ov_hi = max(iy0, jy0), min(iy1, jy1)
+                has_symmetry_cl = any(
+                    abs(cs["p1"][0] - cs["p2"][0]) < 0.35
+                    and abs(0.5 * (cs["p1"][0] + cs["p2"][0]) - mid_gap) <= 2.2
+                    and min(cs["p1"][1], cs["p2"][1]) <= ov_lo + 1.0
+                    and max(cs["p1"][1], cs["p2"][1]) >= ov_hi - 1.0
+                    and cs["length"] >= max(hi_h, hj_h) + 2.0
+                    for cs in center_segs
+                )
+                sym_height = 0.75 <= (wi / max(1e-3, wj)) <= 1.33
+
+            if has_symmetry_cl and sym_height:
+                continue
+
+            small_idx = i if hi["area"] <= hj["area"] else j
+            if small_idx in flagged:
+                continue
+            flagged.add(small_idx)
+            sb = hatched_comps[small_idx]["bbox"]
+            issues.append(_make_issue(
+                "SECTION_ISOLATED_HATCH_ISLAND",
+                "ERROR",
+                "standard",
+                "剖视图存在孤立悬空剖面块，未在孔口或内腔端面用可见粗实线与主体连通",
+                bbox_mm=sb,
+                suggestion="全剖/旋转剖切过偏心通孔或内腔时，必须在孔口两侧端面补画后方实体的可见粗实线连接剖面块与主体（或直接调用 step_read_part.project_section_hlr 生成真实剖视轮廓）",
+            ))
+
+    return issues
+
+
 def _check_border_and_fonts(
     page: pymupdf.Page,
     spans: list[dict],
@@ -2068,6 +2293,7 @@ def _check_semantic_consistency(
     spans: list[dict],
     segments: list[dict],
     inner_rect: tuple[float, float, float, float] | None = None,
+    w_mm: float | None = None,
 ) -> list[dict]:
     """
     高阶语义闭环审图（GB/T 1182-2018 / GB/T 4458.6 / GB/T 4458.2）：
@@ -2358,7 +2584,7 @@ def _check_semantic_consistency(
 
             if orient == "h":
                 # 1) 顶/底边内部引出或穿过（含从白底框背后垂直/斜穿出的指引线）
-                p_in, p_out = None, None
+                p_in = None
                 for pa, pb in ((p1, p2), (p2, p1)):
                     in_x_band = (fx0 + 0.55) <= pa[0] <= (fx1 - 0.55)
                     near_top = abs(pa[1] - fy1) <= 0.55 and pb[1] > fy1 + 0.9
@@ -2366,7 +2592,7 @@ def _check_semantic_consistency(
                     cross_top = (fy0 - 0.3 <= pa[1] <= fy1 - 0.2) and pb[1] > fy1 + 0.9 and in_x_band
                     cross_bot = (fy0 + 0.2 <= pa[1] <= fy1 + 0.3) and pb[1] < fy0 - 0.9 and in_x_band
                     if in_x_band and (near_top or near_bot or cross_top or cross_bot):
-                        p_in, p_out = pa, pb
+                        p_in = pa
                         break
                 if p_in is not None and not bad_reported:
                     bad_reported = True
@@ -2491,7 +2717,8 @@ def _check_semantic_consistency(
     thick_cut_bars = [s for s in segments if s["kind"] == "solid" and s["width_mm"] >= 0.55 and 3.0 <= s["length"] <= 12.0]
     section_view_labels: dict[str, tuple[float, float, float, float]] = {}
     section_cut_labels: dict[str, tuple[float, float, float, float]] = {}
-    tb_x0_guard = (inner_rect[2] - 186.0) if inner_rect is not None else (w_mm - 196.0)
+    eff_w = float(w_mm) if w_mm is not None else max([297.0] + [s["bbox"][2] for s in segments] + [sp["bbox"][2] for sp in spans])
+    tb_x0_guard = (inner_rect[2] - 186.0) if inner_rect is not None else (eff_w - 196.0)
     tb_y1_guard = (inner_rect[1] + 62.0) if inner_rect is not None else 72.0
     for sp in spans:
         cx_sp, cy_sp = sp["center"]
@@ -2682,7 +2909,6 @@ def _check_annotation_ergonomics(
             tx0, ty0, tx1, ty1 = sp["bbox"]
             # 寻找包裹该标题的封闭矩形或网格线范围
             near_hs = [s for s in segments if s["kind"] == "solid" and abs(s["p1"][1] - s["p2"][1]) < 0.3 and min(s["p1"][0], s["p2"][0]) <= tx0 + 5.0 and max(s["p1"][0], s["p2"][0]) >= tx1 - 5.0 and min(s["p1"][1], s["p2"][1]) <= ty1 + 6.0 and max(s["p1"][1], s["p2"][1]) >= ty0 - 150.0]
-            near_vs = [s for s in segments if s["kind"] == "solid" and abs(s["p1"][0] - s["p2"][0]) < 0.3 and min(s["p1"][1], s["p2"][1]) <= ty0 + 4.0 and max(s["p1"][1], s["p2"][1]) >= ty0 - 10.0]
             if near_hs:
                 rx0 = min(min(s["p1"][0], s["p2"][0]) for s in near_hs)
                 rx1 = max(max(s["p1"][0], s["p2"][0]) for s in near_hs)
@@ -3186,8 +3412,17 @@ def audit_pdf(pdf_path: str, tiles_dir: str | Path | None = None) -> dict[str, A
         page_issues.extend(_check_gb_syntax_and_standards(spans))
         l_issues, l_stats = _check_linetypes_and_hatch(segments, draw_colors_bad, w_mm, h_mm)
         page_issues.extend(l_issues)
+        page_issues.extend(
+            _check_section_island_connectivity(
+                segments,
+                spans,
+                inner_rect,
+                w_mm,
+                h_mm,
+            )
+        )
         page_issues.extend(_check_border_and_fonts(page, spans, segments, inner_rect, w_mm, h_mm))
-        page_issues.extend(_check_semantic_consistency(spans, segments, inner_rect=inner_rect))
+        page_issues.extend(_check_semantic_consistency(spans, segments, inner_rect=inner_rect, w_mm=w_mm))
         page_issues.extend(_check_annotation_ergonomics(spans, segments, inner_rect, w_mm, h_mm, sheet_fmt))
 
         for it in page_issues:

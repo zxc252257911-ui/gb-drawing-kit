@@ -25,6 +25,11 @@ from typing import Callable, Mapping, Sequence
 
 from matplotlib.patches import Circle, Polygon
 
+try:
+    from ._gb_common import mm_lw
+except ImportError:
+    from _gb_common import mm_lw
+
 # ----------------------------------------------------------------------
 # 1. 国标标准尺寸查表常量
 # ----------------------------------------------------------------------
@@ -1673,7 +1678,7 @@ def draw_rolling_bearing(
             sheet.draw_hatch_polygon([map_fn(px, py) for px, py in ring_pts], spacing=0.95, angle_deg=hatch_angle, zorder=zorder + 0.1, lw_mm=0.18)
         c_ball = map_fn(xm, ym)
         r_ball_mapped = math.hypot(map_fn(xm + r_ball, ym)[0] - c_ball[0], map_fn(xm + r_ball, ym)[1] - c_ball[1])
-        sheet.ax.add_patch(Circle(c_ball, r_ball_mapped, facecolor="white", edgecolor="black", linewidth=0.40 * (72.0 / 25.4), zorder=zorder + 0.3))
+        sheet.ax.add_patch(Circle(c_ball, r_ball_mapped, facecolor="white", edgecolor="black", linewidth=mm_lw(0.40), zorder=zorder + 0.3))
 
 
 def draw_felt_seal(
@@ -1840,9 +1845,6 @@ def draw_bevel_gear_section(
     def cone_pt(r_dist: float, ang: float, sgn: float = 1.0) -> tuple[float, float]:
         return (xo + r_dist * math.cos(ang), yc + sgn * r_dist * math.sin(ang))
 
-    p_p_in = cone_pt(R_in, delta)
-    p_p_out = cone_pt(R, delta)
-    p_a_in = cone_pt(R_in, delta_a)
     p_a_out = cone_pt(R, delta_a)
     p_f_in = cone_pt(R_in, delta_f)
     p_f_out = cone_pt(R, delta_f)
@@ -1867,7 +1869,7 @@ def draw_bevel_gear_section(
         sheet.draw_hatch_polygon(body_poly, spacing=2.2, angle_deg=45.0, zorder=3)
     sheet.draw_line((p_f_in[0], yc - rb), (p_f_in[0], yc + rb), kind="visible", zorder=4)
     sheet.draw_line((x_hub_end, yc - rb), (x_hub_end, yc + rb), kind="visible", zorder=4)
-    return {"delta_deg": math.degrees(delta), "cone_distance": R / scale, "bbox": (xo, p_a_out[1] - 2 * p_a_out[1] + yc, x_hub_end, p_a_out[1])}
+    return {"delta_deg": math.degrees(delta), "cone_distance": R / scale, "bbox": (xo, 2.0 * yc - p_a_out[1], x_hub_end, p_a_out[1])}
 
 
 def _make_fastener_frame(
@@ -2174,12 +2176,12 @@ def draw_helical_spring(
 
     for u_c in top_centers:
         c_pt = muv(u_c, r_mean)
-        sheet.ax.add_patch(Circle(c_pt, r_screen, facecolor="white", edgecolor="black", linewidth=_mm_lw(0.38), zorder=zorder + 0.2))
+        sheet.ax.add_patch(Circle(c_pt, r_screen, facecolor="white", edgecolor="black", linewidth=mm_lw(0.38), zorder=zorder + 0.2))
         pts_c = [(c_pt[0] + r_screen * math.cos(2 * math.pi * i / 16), c_pt[1] + r_screen * math.sin(2 * math.pi * i / 16)) for i in range(16)]
         sheet.draw_hatch_polygon(pts_c, spacing=max(0.55, r_screen * 0.6), angle_deg=45.0, zorder=zorder + 0.3, lw_mm=0.16)
     for u_c in bot_centers:
         c_pt = muv(u_c, -r_mean)
-        sheet.ax.add_patch(Circle(c_pt, r_screen, facecolor="white", edgecolor="black", linewidth=_mm_lw(0.38), zorder=zorder + 0.2))
+        sheet.ax.add_patch(Circle(c_pt, r_screen, facecolor="white", edgecolor="black", linewidth=mm_lw(0.38), zorder=zorder + 0.2))
         pts_c = [(c_pt[0] + r_screen * math.cos(2 * math.pi * i / 16), c_pt[1] + r_screen * math.sin(2 * math.pi * i / 16)) for i in range(16)]
         sheet.draw_hatch_polygon(pts_c, spacing=max(0.55, r_screen * 0.6), angle_deg=45.0, zorder=zorder + 0.3, lw_mm=0.16)
 
@@ -2413,10 +2415,11 @@ def draw_worm_wheel_section(
     for sgn in (1.0, -1.0):
         # 齿顶喉弧、分度圆弧、齿根凹弧共享同一咽喉圆心 (cx, cy + sgn * a_s)
         span_x = min(bw * 0.42, r_tip * 0.90)
+        tip_span_x = span_x * 0.85
         y_throat_c = cy + sgn * a_s
         half_ang_root = math.degrees(math.asin(min(0.95, span_x / r_root)))
         half_ang_pitch = math.degrees(math.asin(min(0.95, span_x / r_pitch)))
-        half_ang_tip = math.degrees(math.asin(min(0.95, span_x * 0.85 / r_tip)))
+        half_ang_tip = math.degrees(math.asin(min(0.95, tip_span_x / r_tip)))
         if sgn > 0:
             sheet.draw_arc((cx, y_throat_c), r_root, 270.0 - half_ang_root, 270.0 + half_ang_root, kind="visible", zorder=4)
             sheet.draw_arc((cx, y_throat_c), r_tip, 270.0 - half_ang_tip, 270.0 + half_ang_tip, kind="visible", zorder=4)
@@ -2425,6 +2428,32 @@ def draw_worm_wheel_section(
             sheet.draw_arc((cx, y_throat_c), r_root, 90.0 - half_ang_root, 90.0 + half_ang_root, kind="visible", zorder=4)
             sheet.draw_arc((cx, y_throat_c), r_tip, 90.0 - half_ang_tip, 90.0 + half_ang_tip, kind="visible", zorder=4)
             sheet.draw_arc((cx, y_throat_c), r_pitch, 90.0 - half_ang_pitch, 90.0 + half_ang_pitch, kind="center", zorder=3)
+
+        # 将齿顶喉弧两端与端面齿根/外圆封闭连接，杜绝浮空弧段
+        dy_tip_end = r_tip - math.sqrt(max(0.0, r_tip**2 - tip_span_x**2))
+        y_tip_end = cy + sgn * (ra + dy_tip_end)
+        y_outer_chamfer = cy + sgn * ro
+        y_root_end = cy + sgn * rf
+        sheet.draw_polyline(
+            [
+                (cx - tip_span_x, y_tip_end),
+                (x0, y_outer_chamfer),
+                (x0, y_root_end),
+            ],
+            closed=False,
+            kind="visible",
+            zorder=4,
+        )
+        sheet.draw_polyline(
+            [
+                (cx + tip_span_x, y_tip_end),
+                (x1, y_outer_chamfer),
+                (x1, y_root_end),
+            ],
+            closed=False,
+            kind="visible",
+            zorder=4,
+        )
 
         # 外缘与轮体剖面多边形
         throat_pts = []

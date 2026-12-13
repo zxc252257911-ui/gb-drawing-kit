@@ -186,7 +186,6 @@ def clip_convex_polyhedron(
             b = f[(idx + 1) % m]
             da, db = dists[a], dists[b]
             a_in = da <= eps
-            b_in = db <= eps
             if a_in:
                 ia = get_kept_idx(a)
                 if not clipped or clipped[-1] != ia:

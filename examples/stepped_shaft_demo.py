@@ -17,8 +17,8 @@ SCRIPTS_DIR = ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from gb_drawing_kit import GBDrawingSheet  # noqa: E402
-from gb_templates import lookup_iso_tol  # noqa: E402
+from gb_drawing_kit import GBDrawingSheet
+from gb_templates import lookup_iso_tol
 
 
 def build_stepped_shaft_sheet() -> GBDrawingSheet:

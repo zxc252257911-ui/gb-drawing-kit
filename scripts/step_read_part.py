@@ -23,7 +23,12 @@ import tempfile
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Sequence
+
+try:
+    from ._gb_common import canonical_axis as _canonical_axis, has_module as _has_module
+except ImportError:
+    from _gb_common import canonical_axis as _canonical_axis, has_module as _has_module
 
 
 _DEFAULT_FALLBACK_OPTIONS: tuple[str, ...] = (
@@ -53,25 +58,6 @@ _COARSE_THREAD_TAP_DRILLS: tuple[tuple[str, float], ...] = (
     ("M30", 26.5),
 )
 
-# GB/T 1095-2003 普通平键标准键宽 b × 高 h 对照（按轴径范围 mm）
-_GB1095_KEYWAYS: tuple[tuple[float, float, float, float], ...] = (
-    (6.0, 8.0, 2.0, 1.2),
-    (8.0, 10.0, 3.0, 1.8),
-    (10.0, 12.0, 4.0, 2.5),
-    (12.0, 17.0, 5.0, 3.0),
-    (17.0, 22.0, 6.0, 3.5),
-    (22.0, 30.0, 8.0, 4.0),
-    (30.0, 38.0, 10.0, 5.0),
-    (38.0, 44.0, 12.0, 5.0),
-    (44.0, 50.0, 14.0, 5.5),
-    (50.0, 58.0, 16.0, 6.0),
-    (58.0, 65.0, 18.0, 7.0),
-    (65.0, 75.0, 20.0, 7.5),
-    (75.0, 85.0, 22.0, 9.0),
-    (85.0, 95.0, 25.0, 9.0),
-    (95.0, 110.0, 28.0, 10.0),
-)
-
 
 class StepUnavailableError(RuntimeError):
     """OpenCASCADE (OCP) 内核或 STEP 读取环境不可用时的结构化降级异常。"""
@@ -98,13 +84,6 @@ class StepUnavailableError(RuntimeError):
             "remediation": self.remediation,
             "fallback_options": list(self.fallback_options),
         }
-
-
-def _has_module(name: str) -> bool:
-    try:
-        return importlib.util.find_spec(name) is not None
-    except (ImportError, ValueError):
-        return False
 
 
 def _get_dist_version(dist_name: str) -> str | None:
@@ -160,10 +139,14 @@ def _import_ocp() -> dict[str, Any]:
         from OCP.Bnd import Bnd_Box
         from OCP.BRep import BRep_Tool
         from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
         from OCP.BRepBndLib import BRepBndLib
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
         from OCP.BRepGProp import BRepGProp
         from OCP.BRepLib import BRepLib
         from OCP.BRepMesh import BRepMesh_IncrementalMesh
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+        from OCP.BRepTools import BRepTools_WireExplorer
         from OCP.GCPnts import GCPnts_QuasiUniformDeflection
         from OCP.GeomAbs import (
             GeomAbs_BSplineCurve,
@@ -183,7 +166,7 @@ def _import_ocp() -> dict[str, Any]:
             GeomAbs_SurfaceOfRevolution,
             GeomAbs_Torus,
         )
-        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+        from OCP.gp import gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf
         from OCP.GProp import GProp_GProps
         from OCP.HLRAlgo import HLRAlgo_Projector
         from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
@@ -195,6 +178,7 @@ def _import_ocp() -> dict[str, Any]:
             TopAbs_REVERSED,
             TopAbs_SHELL,
             TopAbs_SOLID,
+            TopAbs_WIRE,
         )
         from OCP.TopExp import TopExp_Explorer
         from OCP.TopLoc import TopLoc_Location
@@ -211,10 +195,14 @@ def _import_ocp() -> dict[str, Any]:
         "BRep_Tool": BRep_Tool,
         "BRepAdaptor_Curve": BRepAdaptor_Curve,
         "BRepAdaptor_Surface": BRepAdaptor_Surface,
+        "BRepAlgoAPI_Cut": BRepAlgoAPI_Cut,
         "BRepBndLib": BRepBndLib,
+        "BRepBuilderAPI_Transform": BRepBuilderAPI_Transform,
         "BRepGProp": BRepGProp,
         "BRepLib": BRepLib,
         "BRepMesh_IncrementalMesh": BRepMesh_IncrementalMesh,
+        "BRepPrimAPI_MakeBox": BRepPrimAPI_MakeBox,
+        "BRepTools_WireExplorer": BRepTools_WireExplorer,
         "GCPnts_QuasiUniformDeflection": GCPnts_QuasiUniformDeflection,
         "GeomAbs_BSplineCurve": GeomAbs_BSplineCurve,
         "GeomAbs_BSplineSurface": GeomAbs_BSplineSurface,
@@ -233,8 +221,10 @@ def _import_ocp() -> dict[str, Any]:
         "GeomAbs_SurfaceOfRevolution": GeomAbs_SurfaceOfRevolution,
         "GeomAbs_Torus": GeomAbs_Torus,
         "gp_Ax2": gp_Ax2,
+        "gp_Ax3": gp_Ax3,
         "gp_Dir": gp_Dir,
         "gp_Pnt": gp_Pnt,
+        "gp_Trsf": gp_Trsf,
         "GProp_GProps": GProp_GProps,
         "HLRAlgo_Projector": HLRAlgo_Projector,
         "HLRBRep_Algo": HLRBRep_Algo,
@@ -246,6 +236,7 @@ def _import_ocp() -> dict[str, Any]:
         "TopAbs_REVERSED": TopAbs_REVERSED,
         "TopAbs_SHELL": TopAbs_SHELL,
         "TopAbs_SOLID": TopAbs_SOLID,
+        "TopAbs_WIRE": TopAbs_WIRE,
         "TopExp_Explorer": TopExp_Explorer,
         "TopLoc_Location": TopLoc_Location,
         "TopoDS": TopoDS,
@@ -273,17 +264,6 @@ def _unit_vec(v: Sequence[float]) -> list[float]:
     if n < 1e-12:
         return [0.0, 0.0, 0.0]
     return [float(v[0] / n), float(v[1] / n), float(v[2] / n)]
-
-
-def _canonical_axis(vec: Sequence[float]) -> list[float]:
-    """单位化方向向量并将首个非零分量符号归一化为正。"""
-    u = _unit_vec(vec)
-    for comp in u:
-        if abs(comp) > 1e-6:
-            if comp < 0:
-                u = [-c for c in u]
-            break
-    return [round(0.0 if abs(c) < 1e-9 else c, 6) for c in u]
 
 
 def _point_line_perp_foot(point: Sequence[float], axis: Sequence[float]) -> list[float]:
@@ -571,12 +551,16 @@ def _match_thread_hint(diameter_mm: float, tol_mm: float = 0.15) -> str | None:
 def _match_gb1095_keyway(shaft_d_mm: float | None, width_mm: float, depth_mm: float | None) -> str | None:
     if shaft_d_mm is None:
         return None
-    for dmin, dmax, b_std, h_std in _GB1095_KEYWAYS:
+    try:
+        from .gb_templates import GB_KEYWAY_TABLE
+    except ImportError:
+        from gb_templates import GB_KEYWAY_TABLE
+    for dmin, dmax, spec in GB_KEYWAY_TABLE:
         if dmin < shaft_d_mm <= dmax:
+            b_std = float(spec["b"])
             msg = f"GB/T 1095 (Φ{dmin:g}~{dmax:g}): b={b_std:g}"
             if abs(width_mm - b_std) <= 0.15:
                 if depth_mm is not None:
-                    # 轴键槽深 t1 约 h - t2，对于常用键宽 b=12 (h=8) t1=5.0
                     return f"{msg} 匹配 (实测宽 {width_mm:g}, 深 {depth_mm:g})"
                 return f"{msg} 匹配"
             return f"{msg}，实测宽 {width_mm:g} 非标或偏差"
@@ -775,16 +759,7 @@ def _detect_features(
                     if host_dia is None or st["diameter_mm"] > host_dia:
                         host_dia = st["diameter_mm"]
 
-            # 计算槽底到轴线的垂距，以及相对于外圆的槽深
-            radial_bottom = min(
-                abs(_vec_dot([c1[k] - primary_axis_pt[k] for k in range(3)], radial_axis)),
-                f1["length_mm"],
-            )
-            # 更稳健：利用 f1 的法向深度与所在轴半径算槽深
-            p1_perp = _point_line_perp_foot(c1, primary_axis)
-            dist_from_axis = _point_dist(p1_perp, primary_axis_pt)
-            # dist_from_axis 通常是槽底所在的径向坐标，或沿 f1 轴向跨度的极端点
-            # 检查 f1 沿自身轴线范围相对于主轴垂足的最小距离
+            # 利用 f1 沿自身轴线范围相对于主轴垂足的最小距离计算槽底距轴线半径
             r0, r1 = f1["axial_range_mm"]
             axis_ref_r = _vec_dot(primary_axis_pt, f1["axis"])
             d_to_axis_0 = abs(r0 - axis_ref_r)
@@ -1458,6 +1433,149 @@ def project_shape_hlr(
         "elapsed_s": elapsed,
         "counts": {k: len(v) for k, v in layers.items()},
     }
+
+
+def _extract_section_hatch_loops(
+    ocp: dict[str, Any],
+    cut_shape: Any,
+    cut_origin: Sequence[float],
+    eye_unit: Sequence[float],
+    x_unit: Sequence[float],
+    y_unit: Sequence[float],
+    *,
+    chord_tol: float = 0.05,
+) -> list[list[tuple[float, float]]]:
+    """从剖切后的 3D 实体中提取所有落于剖切平面上的截面封闭 Wire 环（用于 2D 偶奇扫描剖面线填充）。"""
+    loops: list[list[tuple[float, float]]] = []
+    face_exp = ocp["TopExp_Explorer"](cut_shape, ocp["TopAbs_FACE"])
+    while face_exp.More():
+        face = ocp["TopoDS"].Face_s(face_exp.Current())
+        surf = ocp["BRepAdaptor_Surface"](face, True)
+        if surf.GetType() == ocp["GeomAbs_Plane"]:
+            pln = surf.Plane()
+            n_dir = pln.Axis().Direction()
+            n_vec = [float(n_dir.X()), float(n_dir.Y()), float(n_dir.Z())]
+            if abs(_vec_dot(n_vec, eye_unit)) > 0.999:
+                loc = pln.Location()
+                dist_to_cut = abs(
+                    _vec_dot(
+                        [float(loc.X()) - float(cut_origin[0]), float(loc.Y()) - float(cut_origin[1]), float(loc.Z()) - float(cut_origin[2])],
+                        eye_unit,
+                    )
+                )
+                if dist_to_cut <= 0.05:
+                    wire_exp = ocp["TopExp_Explorer"](face, ocp["TopAbs_WIRE"])
+                    while wire_exp.More():
+                        wire = ocp["TopoDS"].Wire_s(wire_exp.Current())
+                        w_exp = ocp["BRepTools_WireExplorer"](wire, face)
+                        ring_2d: list[tuple[float, float]] = []
+                        while w_exp.More():
+                            edge = w_exp.Current()
+                            cur_ori = w_exp.Orientation()
+                            adaptor = ocp["BRepAdaptor_Curve"](edge)
+                            pts_3d = _sample_curve_adaptive(ocp, adaptor, chord_tol=chord_tol)
+                            if cur_ori == ocp["TopAbs_REVERSED"]:
+                                pts_3d = list(reversed(pts_3d))
+                            for p3 in pts_3d:
+                                p2 = (
+                                    round(_vec_dot(p3, x_unit), 4),
+                                    round(_vec_dot(p3, y_unit), 4),
+                                )
+                                if not ring_2d or math.hypot(p2[0] - ring_2d[-1][0], p2[1] - ring_2d[-1][1]) > 1e-4:
+                                    ring_2d.append(p2)
+                            w_exp.Next()
+                        if len(ring_2d) >= 2 and math.hypot(ring_2d[0][0] - ring_2d[-1][0], ring_2d[0][1] - ring_2d[-1][1]) <= 1e-3:
+                            ring_2d.pop()
+                        if len(ring_2d) >= 3:
+                            loops.append(ring_2d)
+                        wire_exp.Next()
+        face_exp.Next()
+    return loops
+
+
+def project_section_hlr(
+    shape: Any,
+    eye_dir: Sequence[float],
+    x_right_dir: Sequence[float],
+    *,
+    cut_origin: Sequence[float] | None = None,
+    include_hidden: bool = False,
+    include_smooth: bool = False,
+    chord_tol: float = 0.05,
+    summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    对 3D STEP 实体执行真实平面剖切，并对剖后实体运行 HLR 消隐投影：
+    自动产出包含剖切截面轮廓及后方通孔/沉孔端面可见粗实线的 OUTLINE 图层与精确剖面环 hatch_loops。
+    """
+    ocp = _import_ocp()
+    t0 = time.monotonic()
+
+    bounds = _exact_bbox(ocp, shape)
+    cx = 0.5 * (bounds[0] + bounds[3])
+    cy = 0.5 * (bounds[1] + bounds[4])
+    cz = 0.5 * (bounds[2] + bounds[5])
+    span = max(10.0, bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2])
+
+    if cut_origin is None:
+        pt_default = (summary or {}).get("detected_features", {}).get("primary_axis_point_mm")
+        origin = [float(pt_default[0]), float(pt_default[1]), float(pt_default[2])] if pt_default and len(pt_default) == 3 else [cx, cy, cz]
+    else:
+        origin = [float(cut_origin[0]), float(cut_origin[1]), float(cut_origin[2])]
+
+    eye_unit = _unit_vec(eye_dir)
+    x_unit = _unit_vec(x_right_dir)
+    y_unit = _unit_vec(_vec_cross(eye_unit, x_unit))
+
+    # 构造覆盖 +eye_dir 前半空间的切割盒并切除，保留剖切面后方实体
+    half_s = span * 3.0
+    local_box = ocp["BRepPrimAPI_MakeBox"](
+        ocp["gp_Pnt"](-half_s, -half_s, 0.0),
+        ocp["gp_Pnt"](half_s, half_s, half_s),
+    ).Shape()
+
+    world_ax3 = ocp["gp_Ax3"](
+        ocp["gp_Pnt"](0.0, 0.0, 0.0),
+        ocp["gp_Dir"](0.0, 0.0, 1.0),
+        ocp["gp_Dir"](1.0, 0.0, 0.0),
+    )
+    cut_ax3 = ocp["gp_Ax3"](
+        ocp["gp_Pnt"](origin[0], origin[1], origin[2]),
+        ocp["gp_Dir"](eye_unit[0], eye_unit[1], eye_unit[2]),
+        ocp["gp_Dir"](x_unit[0], x_unit[1], x_unit[2]),
+    )
+    trsf = ocp["gp_Trsf"]()
+    trsf.SetDisplacement(world_ax3, cut_ax3)
+    cut_box = ocp["BRepBuilderAPI_Transform"](local_box, trsf, True).Shape()
+
+    cutter = ocp["BRepAlgoAPI_Cut"](shape, cut_box)
+    cutter.Build()
+    if not cutter.IsDone():
+        raise RuntimeError("OCP 三维布尔剖切失败，请检查剖切原点与实体拓扑")
+    cut_shape = cutter.Shape()
+
+    hlr_res = project_shape_hlr(
+        cut_shape,
+        eye_unit,
+        x_unit,
+        include_hidden=include_hidden,
+        include_smooth=include_smooth,
+        chord_tol=chord_tol,
+        summary=summary,
+    )
+    hatch_loops = _extract_section_hatch_loops(
+        ocp,
+        cut_shape,
+        origin,
+        eye_unit,
+        x_unit,
+        y_unit,
+        chord_tol=chord_tol,
+    )
+    hlr_res["hatch_loops"] = hatch_loops
+    hlr_res["cut_origin_mm"] = [round(v, 4) for v in origin]
+    hlr_res["elapsed_s"] = round(time.monotonic() - t0, 3)
+    return hlr_res
 
 
 def _offset_primitive(pr: dict[str, Any], dx: float, dy: float) -> dict[str, Any]:

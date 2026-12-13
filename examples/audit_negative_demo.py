@@ -17,8 +17,8 @@ SCRIPTS_DIR = ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from gb_drawing_kit import GBDrawingSheet  # noqa: E402
-import gb_audit  # noqa: E402
+from gb_drawing_kit import GBDrawingSheet
+import gb_audit
 
 
 def build_flawed_sheet() -> GBDrawingSheet:

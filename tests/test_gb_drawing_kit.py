@@ -52,8 +52,8 @@ class TestGBDrawingKit(unittest.TestCase):
         # 验证门面方法挂载及关键查表
         sheet = pkg.GBDrawingSheet("A4H")
         try:
-            self.assertTrue(callable(getattr(sheet, "draw_stepped_shaft")))
-            self.assertTrue(callable(getattr(sheet, "draw_gear_param_table")))
+            self.assertTrue(callable(sheet.draw_stepped_shaft))
+            self.assertTrue(callable(sheet.draw_gear_param_table))
             tol = sheet.lookup_iso_tol("H7", 18.0)
             self.assertIsNotNone(tol)
             self.assertEqual(tol["upper_str"], "+0.018")
@@ -570,7 +570,7 @@ class TestGBDrawingKit(unittest.TestCase):
 
     def test_package_exports_render_dxf_audit_overlay(self) -> None:
         pkg = _import_as_package()
-        self.assertTrue(callable(getattr(pkg, "render_dxf_audit_overlay")))
+        self.assertTrue(callable(pkg.render_dxf_audit_overlay))
 
     def test_gdt_leader_horizontal_side_exit_and_invalid_side_audit(self) -> None:
         import gb_audit
@@ -668,7 +668,6 @@ class TestGBDrawingKit(unittest.TestCase):
             self.assertIn("ROUGHNESS_LINE_COLLISION", codes)
 
     def test_sw_read_part_collect_summary_and_units(self) -> None:
-        import io
         import math
         import sw_read_part
 
@@ -883,7 +882,7 @@ class TestGBDrawingKit(unittest.TestCase):
         # 验证伪可调用属性容错
         class _Host:
             bad = _PseudoCallableAttr("fallback")
-            fn = lambda self, x: x + 1  # noqa: E731
+            fn = lambda self, x: x + 1
 
         h = _Host()
         self.assertIsInstance(sw_read_part.get_com_member(h, "bad"), _PseudoCallableAttr)
@@ -1662,6 +1661,94 @@ class TestGBDrawingKit(unittest.TestCase):
         self.assertFalse(alerts_simple["requires_hlr_underlay"])
         self.assertEqual(alerts_simple["narrow_grooves"], [])
         self.assertEqual(alerts_simple["complex_features"], [])
+
+    def test_audit_isolated_section_hatch_island(self) -> None:
+        from gb_audit import audit_pdf
+        from gb_drawing_kit import GBDrawingSheet
+
+        def _build_section_pdf(path: Path, connect_hole_ends: bool) -> None:
+            sheet = GBDrawingSheet("A4H", gb_strict_margin=True)
+            sheet.draw_border_and_title_block(title="孔口连通性测试", material="45钢", style="compact")
+            # 上半法兰剖切过偏心通孔：孔外圈块 + 孔内圈主体块
+            outer_poly = [(93.0, 165.0), (104.0, 165.0), (104.0, 172.0), (93.0, 172.0)]
+            inner_poly = [(93.0, 130.0), (104.0, 130.0), (104.0, 159.0), (93.0, 159.0)]
+            sheet.draw_polyline(outer_poly, closed=True, kind="visible")
+            sheet.draw_polyline(inner_poly, closed=True, kind="visible")
+            sheet.draw_hatch_loops([outer_poly, inner_poly], spacing=2.2, angle_deg=45.0)
+            sheet.draw_centerline((88.0, 120.0), (110.0, 120.0))
+            sheet.draw_centerline((88.0, 162.0), (110.0, 162.0))
+            if connect_hole_ends:
+                # 在通孔两端面补画后方实体的可见粗实线
+                sheet.draw_line((93.0, 159.0), (93.0, 165.0), kind="visible")
+                sheet.draw_line((104.0, 159.0), (104.0, 165.0), kind="visible")
+            sheet.save(str(path), audit=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p_bad = Path(tmp) / "isolated_bad.pdf"
+            p_ok = Path(tmp) / "connected_ok.pdf"
+            _build_section_pdf(p_bad, False)
+            _build_section_pdf(p_ok, True)
+
+            rep_bad = audit_pdf(str(p_bad))
+            bad_errs = [it for it in rep_bad["issues"] if it["code"] == "SECTION_ISOLATED_HATCH_ISLAND" and it["severity"] == "ERROR"]
+            self.assertGreaterEqual(len(bad_errs), 1)
+
+            rep_ok = audit_pdf(str(p_ok))
+            ok_errs = [it for it in rep_ok["issues"] if it["code"] == "SECTION_ISOLATED_HATCH_ISLAND"]
+            self.assertEqual(ok_errs, [])
+
+    def test_step_project_section_hlr(self) -> None:
+        import step_read_part
+
+        env = step_read_part.check_step_environment()
+        if not env.get("can_read_step"):
+            self.skipTest("当前环境未安装 cadquery-ocp，跳过三维剖视 HLR 测试")
+
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+        # 构造带中心通孔和偏心通孔的法兰盘
+        flange = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 40.0, 12.0).Shape()
+        center_bore = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1)), 12.0, 14.0).Shape()
+        off_hole_top = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 28, -1), gp_Dir(0, 0, 1)), 4.0, 14.0).Shape()
+        part = BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(flange, center_bore).Shape(), off_hole_top).Shape()
+
+        sec = step_read_part.project_section_hlr(part, (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+        self.assertGreater(len(sec["layers"]["OUTLINE"]), 0)
+        self.assertGreaterEqual(len(sec["hatch_loops"]), 2)
+
+    def test_helical_spring_and_gear_templates_no_error(self) -> None:
+        from gb_drawing_kit import GBDrawingSheet
+        from gb_templates import draw_bevel_gear_section, draw_helical_spring, draw_worm_wheel_section
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_pdf = Path(tmp) / "templates_ok.pdf"
+            sheet = GBDrawingSheet("A3", gb_strict_margin=True)
+            sheet.draw_border_and_title_block(title="弹簧与齿轮模板测试", material="45钢", style="compact")
+            draw_helical_spring(sheet, (50.0, 210.0), D_mean=20.0, wire_d=3.0, free_height=45.0, mode="section")
+            bevel = draw_bevel_gear_section(sheet, (140.0, 190.0), m=3.0, z=20, z_mate=30, face_w=24.0, bore_d=25.0)
+            self.assertLess(bevel["bbox"][1], 190.0)
+            self.assertGreater(bevel["bbox"][3], 190.0)
+            self.assertAlmostEqual(190.0 - bevel["bbox"][1], bevel["bbox"][3] - 190.0, places=3)
+            worm_wheel = draw_worm_wheel_section(sheet, (280.0, 160.0), m=2.0, z2=28, d1_worm=28.0, face_w=28.0, bore_d=30.0)
+            self.assertIn("throat_radius", worm_wheel)
+            sheet.save(str(out_pdf), audit=False)
+            self.assertTrue(out_pdf.is_file() and out_pdf.stat().st_size > 1000)
+
+    def test_audit_no_inner_border_no_nameerror(self) -> None:
+        from gb_audit import audit_pdf
+        from gb_drawing_kit import GBDrawingSheet
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p_no_border = Path(tmp) / "no_border.pdf"
+            sheet = GBDrawingSheet("A4H", gb_strict_margin=True)
+            sheet.draw_polyline([(70.0, 80.0), (150.0, 80.0), (150.0, 140.0), (70.0, 140.0)], closed=True, kind="visible")
+            sheet.draw_centerline((65.0, 110.0), (155.0, 110.0))
+            sheet.add_view_label((110.0, 160.0), "A—A")
+            sheet.save(str(p_no_border), audit=False)
+            rep = audit_pdf(str(p_no_border))
+            self.assertIn("summary", rep)
 
 
 if __name__ == "__main__":

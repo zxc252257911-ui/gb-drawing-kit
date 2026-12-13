@@ -8,7 +8,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-63-orange)
+![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-64-orange)
 ![Agent Skill](https://img.shields.io/badge/AI%20Agent%20Skill-Ready-purple)
 
 </div>
@@ -32,12 +32,12 @@
 
 ### 1. Parametric GB/T Drawing Engine
 - **Single-Call Multi-Format Export**: `GBDrawingSheet.save(...)` exports infinitely scalable **1:1 vector PDF** (with embedded Type42 fonts), **300 DPI PNG**, and strictly layered **AutoCAD R2010 DXF** (`OUTLINE`, `CENTER`, `DIM`, `HATCH`, `TEXT`, `FRAME`). `dxf-to-dwg` discovers local `ODAFileConverter` or AutoCAD `accoreconsole` for headless `.dwg` conversion and falls back cleanly to standard DXF when absent.
-- **Multi-Mode Drafting & Headless STEP HLR Export**: Supports cross-platform headless `.step`/`.stp` B-Rep feature extraction (with automatic front-view keyway alignment) and first-angle exact HLR hidden-line DXF underlay export via `step-read-part` (optional OpenCASCADE/OCP extra `pip install -e ".[step]"`), completing the `.SLDPRT -> STEP -> HLR` workflow (`sw-read-part --export-step` + `feature_alerts` for narrow grooves and complex features). Also supports overlaying GB/T annotations onto existing CAD/DXF geometry (`dxf-summary` + `draw_dxf_underlay(...)`), zero-MCP read-only `.SLDPRT`/`.SLDASM` dimension/feature/preview extraction on Windows with SolidWorks (`sw-read-part` / `scripts/sw_read_part.py`), or generating drawings purely from parameters via built-in templates (stepped shafts, blind threaded hole sections, keyway sections per `GB/T 1095-2003`, undercut detail views, spur/helical/bevel/worm/sprocket/ratchet gear tables, assembly parts lists, and `GB/T 1800.2-2020` ISO tolerance lookup). On macOS/Linux or machines without SolidWorks, workflows degrade cleanly to STEP HLR drafting, DXF overlay, parametric drafting, and CAD-agnostic auditing.
+- **Multi-Mode Drafting & Headless STEP HLR / 3D Sectioning**: Supports cross-platform headless `.step`/`.stp` B-Rep feature extraction (with automatic front-view keyway alignment), first-angle exact HLR DXF underlay export via `project_shape_hlr`, and real 3D planar sectioning with exact `hatch_loops` extraction via `project_section_hlr` (completing the `.SLDPRT -> STEP -> HLR` workflow via `sw-read-part --export-step`). Also supports overlaying GB/T annotations onto existing CAD/DXF geometry (`dxf-summary` + `draw_dxf_underlay(...)`), zero-MCP read-only `.SLDPRT`/`.SLDASM` extraction on Windows (`sw-read-part`), or generating drawings purely from parameters via built-in templates (stepped shafts, blind threaded hole sections, keyway sections per `GB/T 1095-2003`, undercut detail views, gear/sprocket/ratchet tables, assembly parts lists, and `GB/T 1800.2-2020` ISO tolerance lookup).
 - **Built-In Self-Audit Loop**: Passing `save(..., audit=True)` automatically runs the GB/T rule suite on the generated sheet and exports a diagnostic report and visual overlay.
 - **Bonus Geometry Kernel**: [scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) uses only `numpy` to compute exact convex-polyhedron B-Rep cutter geometry via `GB/T 12204-1990` orthogonal reference planes and exports **ISO 10303-21 STEP AP214** (`MANIFOLD_SOLID_BREP`) files.
 
 ### 2. CAD-Agnostic GB/T Drawing Auditor (`gb-audit`)
-- **Vector PDF / DXF Verification**: Works offline on exports from **SolidWorks, AutoCAD, CAXA, ZWCAD, Creo, or FreeCAD** across **63** rules: `GB/T 1800.2-2020` limit deviation arithmetic, 40+ superseded standard years, `4-Φ10` vs `4×Φ10`, plain-hole vs thread tolerances, `HBW` hardness, wrought-steel vs casting conflicts, collinear closed dimension chains (`CLOSED_DIM_CHAIN`), GD&T consistency (no datums on form tolerances, `Φ` prefix rules, undefined datum refs, hierarchy, datum/section letter clashes, bidirectional section-label pairing `SECTION_UNPAIRED_LABEL`), and layout collisions (text overlap, text-line collision, upside-down text, `30°` forbidden zone, 60° roughness V-symbols, hatch angles, border overflows, and missing font glyphs).
+- **Vector PDF / DXF Verification**: Works offline on exports from **SolidWorks, AutoCAD, CAXA, ZWCAD, Creo, or FreeCAD** across **64** rules: `GB/T 1800.2-2020` limit deviation arithmetic, 40+ superseded standard years, `4-Φ10` vs `4×Φ10`, plain-hole vs thread tolerances, `HBW` hardness, wrought-steel vs casting conflicts, collinear closed dimension chains (`CLOSED_DIM_CHAIN`), GD&T & sectioning consistency (no datums on form tolerances, `Φ` prefix rules, undefined datum refs, hierarchy, datum/section letter clashes, bidirectional section-label pairing `SECTION_UNPAIRED_LABEL`, isolated hatched island detection `SECTION_ISOLATED_HATCH_ISLAND`), and layout collisions (text overlap, text-line collision, upside-down text, `30°` forbidden zone, 60° roughness V-symbols, hatch angles, border overflows, and missing font glyphs).
 - **Dual-Track Photo, Screenshot & Scanned PDF Support**: Accepts `.png`/`.jpg`/`.webp` photos, screenshots, and image-only PDFs—running image quality pre-checks, generating 7 zoomed audit tiles (`--tiles-dir`, including a 90°-rotated strip for vertical tolerances), verifying specs deterministically via `--check-texts`/`--check-keyway`, rendering non-overlapping red/orange/blue boxes via `--issues-json`/`--overlay-out`, or running optional OpenAI-compatible `--vlm` inspection.
 - **CI & Bilingual Ready**: Supports `--lang zh|en|both`, `--strict` (non-zero exit on `ERROR`), `--json`, and `--annotate-dir`.
 
@@ -177,10 +177,10 @@ python -X utf8 scripts/install_skill.py --check
 
 ---
 
-## Complete List of 63 Audit Rules
+## Complete List of 64 Audit Rules
 
 <details>
-<summary>Expand all 63 rule codes (<code>--lang zh | en | both</code>)</summary>
+<summary>Expand all 64 rule codes (<code>--lang zh | en | both</code>)</summary>
 
 | # | Code | English (`en`) | Chinese (`zh`) |
 | :---: | :--- | :--- | :--- |
@@ -247,6 +247,7 @@ python -X utf8 scripts/install_skill.py --check
 | 61 | `GDT_LEADER_INVALID_SIDE` | Invalid GD&T Leader Exit Side | 公差框指引线出边错误 |
 | 62 | `ROUGHNESS_LINE_COLLISION` | Roughness Symbol Collision | 粗糙度符号压线碰撞 |
 | 63 | `CLOSED_DIM_CHAIN` | Closed Dimension Chain | 存在封闭尺寸链 |
+| 64 | `SECTION_ISOLATED_HATCH_ISLAND` | Isolated Section Hatch Island | 剖面块悬空分离 |
 
 </details>
 

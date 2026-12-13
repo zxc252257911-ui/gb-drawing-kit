@@ -39,6 +39,7 @@ from .step_read_part import (
     export_step_hlr_dxf,
     export_step_previews,
     load_step_shape,
+    project_section_hlr,
     project_shape_hlr,
     read_step_part,
 )
@@ -79,6 +80,7 @@ __all__ = [
     "lookup_keyway",
     "lookup_spline",
     "prepare_image_audit_tiles",
+    "project_section_hlr",
     "project_shape_hlr",
     "read_active_solidworks_part",
     "read_solidworks_part",

@@ -28,7 +28,6 @@ from matplotlib.patches import Arc, Circle, Polygon, Rectangle
 
 if __package__:
     from ._gb_common import (
-        MM_TO_PT,
         SHEET_SIZES_MM,
         clip_segment_to_rect,
         find_gb_font_path,
@@ -37,7 +36,6 @@ if __package__:
     )
 else:
     from _gb_common import (
-        MM_TO_PT,
         SHEET_SIZES_MM,
         clip_segment_to_rect,
         find_gb_font_path,
@@ -1232,7 +1230,8 @@ class GBDrawingSheet:
                 if seg is not None:
                     p1, p2 = map_pt(*seg[0]), map_pt(*seg[1])
                     self.draw_line(p1, p2, kind=kind)
-                    record(*p1); record(*p2)
+                    record(*p1)
+                    record(*p2)
 
             elif etype in ("LWPOLYLINE", "POLYLINE"):
                 has_bulge = False
@@ -1258,7 +1257,8 @@ class GBDrawingSheet:
                     mc = map_pt(cx, cy)
                     mr = r * scale
                     self.draw_circle(mc, mr, kind=kind)
-                    record(mc[0] - mr, mc[1] - mr); record(mc[0] + mr, mc[1] + mr)
+                    record(mc[0] - mr, mc[1] - mr)
+                    record(mc[0] + mr, mc[1] + mr)
                 else:
                     pts = [(cx + r * math.cos(2 * math.pi * i / 72.0), cy + r * math.sin(2 * math.pi * i / 72.0)) for i in range(72)]
                     render_clipped_poly(pts, closed=True, kind=kind)
@@ -1778,7 +1778,6 @@ class GBDrawingSheet:
 
             span = math.hypot(d2[0] - d1[0], d2[1] - d1[1])
             shift_along = float(text_shift[0]) * ux + float(text_shift[1]) * uy
-            shift_perp = -float(text_shift[0]) * uy + float(text_shift[1]) * ux
             mx = (d1[0] + d2[0]) * 0.5 + float(text_shift[0])
             my = (d1[1] + d2[1]) * 0.5 + float(text_shift[1])
             arrow_len = 3.2
@@ -1788,7 +1787,6 @@ class GBDrawingSheet:
             )
 
             if sa_side == "start":
-                d2_ext = (d2[0] + ux * 4.0, d2[1] + uy * 4.0)
                 s_min = min(0.0, (mx - d1[0]) * ux + (my - d1[1]) * uy - 0.5 * est_total_w - 1.0)
                 s_max = max(span + 4.0, (mx - d1[0]) * ux + (my - d1[1]) * uy + 0.5 * est_total_w + 1.0)
                 self.draw_line((d1[0] + ux * s_min, d1[1] + uy * s_min), (d1[0] + ux * s_max, d1[1] + uy * s_max), kind="thin", zorder=5)
@@ -3401,19 +3399,19 @@ class GBDrawingSheet:
                     self.draw_line((cur_x, ry), (cur_x, ry + row_h), kind="thin", lw_mm=0.28, zorder=8)
                     self._draw_gdt_glyph(bx + w_sym * 0.5, ry + row_h * 0.5, row_h, sym, rotation_deg=0.0)
 
-                    def _draw_h_cell(cx_left: float, cell_w: float, txt: str, mod_chars: list[str], pad_l: float) -> None:
+                    def _draw_h_cell(cx_left: float, cell_w: float, txt: str, mod_chars: list[str], pad_l: float, _ry: float = ry) -> None:
                         if mod_chars:
                             tw = self._est_text_width_mm(txt, 8.8)
                             mods_total_w = len(mod_chars) * (mod_r * 2.0) + max(0, len(mod_chars) - 1) * 0.5
                             block_w = tw + 1.0 + mods_total_w
                             start_tx = cx_left + max(pad_l, 0.5 * (cell_w - block_w))
-                            self._text(start_tx + tw * 0.5, ry + row_h * 0.5, txt, size_pt=8.8, zorder=9)
+                            self._text(start_tx + tw * 0.5, _ry + row_h * 0.5, txt, size_pt=8.8, zorder=9)
                             mx_c = start_tx + tw + 1.0 + mod_r
                             for m_ch in mod_chars:
-                                self._draw_circled_modifier(mx_c, ry + row_h * 0.5, m_ch, radius=mod_r, rotation=0.0)
+                                self._draw_circled_modifier(mx_c, _ry + row_h * 0.5, m_ch, radius=mod_r, rotation=0.0)
                                 mx_c += mod_r * 2.0 + 0.5
                         else:
-                            self._text(cx_left + cell_w * 0.5, ry + row_h * 0.5, txt, size_pt=8.8, zorder=9)
+                            self._text(cx_left + cell_w * 0.5, _ry + row_h * 0.5, txt, size_pt=8.8, zorder=9)
 
                     _draw_h_cell(cur_x, w_tol, val_str, tol_mods, 1.8)
                     cur_x += w_tol
@@ -3435,19 +3433,19 @@ class GBDrawingSheet:
                     self.draw_line((rx, cur_y), (rx + row_h, cur_y), kind="thin", lw_mm=0.28, zorder=8)
                     self._draw_gdt_glyph(rx + row_h * 0.5, by + w_sym * 0.5, row_h, sym, rotation_deg=90.0)
 
-                    def _draw_v_cell(cy_bot: float, cell_h: float, txt: str, mod_chars: list[str], pad_b: float) -> None:
+                    def _draw_v_cell(cy_bot: float, cell_h: float, txt: str, mod_chars: list[str], pad_b: float, _rx: float = rx) -> None:
                         if mod_chars:
                             tw = self._est_text_width_mm(txt, 8.8)
                             mods_total_w = len(mod_chars) * (mod_r * 2.0) + max(0, len(mod_chars) - 1) * 0.5
                             block_h = tw + 1.0 + mods_total_w
                             start_ty = cy_bot + max(pad_b, 0.5 * (cell_h - block_h))
-                            self._text(rx + row_h * 0.5, start_ty + tw * 0.5, txt, size_pt=8.8, rotation=90.0, zorder=9)
+                            self._text(_rx + row_h * 0.5, start_ty + tw * 0.5, txt, size_pt=8.8, rotation=90.0, zorder=9)
                             my_c = start_ty + tw + 1.0 + mod_r
                             for m_ch in mod_chars:
-                                self._draw_circled_modifier(rx + row_h * 0.5, my_c, m_ch, radius=mod_r, rotation=90.0)
+                                self._draw_circled_modifier(_rx + row_h * 0.5, my_c, m_ch, radius=mod_r, rotation=90.0)
                                 my_c += mod_r * 2.0 + 0.5
                         else:
-                            self._text(rx + row_h * 0.5, cy_bot + cell_h * 0.5, txt, size_pt=8.8, rotation=90.0, zorder=9)
+                            self._text(_rx + row_h * 0.5, cy_bot + cell_h * 0.5, txt, size_pt=8.8, rotation=90.0, zorder=9)
 
                     _draw_v_cell(cur_y, w_tol, val_str, tol_mods, 1.8)
                     cur_y += w_tol

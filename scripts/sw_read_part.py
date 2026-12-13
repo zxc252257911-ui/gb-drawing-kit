@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import math
 import os
@@ -20,6 +19,11 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Iterable, Sequence
+
+try:
+    from ._gb_common import canonical_axis as _canonical_axis, has_module as _has_module
+except ImportError:
+    from _gb_common import canonical_axis as _canonical_axis, has_module as _has_module
 
 _UNSET = object()
 
@@ -55,13 +59,6 @@ class SolidWorksUnavailableError(RuntimeError):
             "remediation": self.remediation,
             "fallback_options": list(self.fallback_options),
         }
-
-
-def _has_module(name: str) -> bool:
-    try:
-        return importlib.util.find_spec(name) is not None
-    except (ImportError, ValueError):
-        return False
 
 
 def _is_sw_progid_registered() -> bool:
@@ -623,19 +620,6 @@ def _extract_mass_properties(ext: Any) -> dict[str, Any]:
     if com is not None and len(com) >= 3:
         out["center_of_mass_mm"] = _round_list(list(com)[:3], factor=1000.0, digits=4)
     return out
-
-
-def _canonical_axis(vec: Sequence[float]) -> list[float]:
-    norm = math.sqrt(sum(v * v for v in vec))
-    if norm <= 1e-12:
-        return [0.0, 0.0, 0.0]
-    unit = [v / norm for v in vec]
-    for component in unit:
-        if abs(component) > 1e-6:
-            if component < 0:
-                unit = [-v for v in unit]
-            break
-    return [round(v, 5) for v in unit]
 
 
 def _extract_bodies_and_brep(

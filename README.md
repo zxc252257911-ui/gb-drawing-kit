@@ -8,7 +8,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-63-orange)
+![Audit Rules](https://img.shields.io/badge/GB%2FT%20Audit%20Rules-64-orange)
 ![Agent Skill](https://img.shields.io/badge/AI%20Agent%20Skill-Ready-purple)
 
 </div>
@@ -32,12 +32,12 @@
 
 ### 1. 参数化国标工程图生成（出图引擎）
 - **同构多格式导出**：调用 `GBDrawingSheet.save(...)` 一次同步生成无限缩放的 **1:1 矢量 PDF**（Type42 字体内嵌）、**300DPI PNG** 与严格分层（`OUTLINE` / `CENTER` / `DIM` / `HATCH` / `TEXT` / `FRAME`）的 **AutoCAD R2010 DXF**；通过 `dxf-to-dwg` 可无头调用本机 `ODAFileConverter` 或 AutoCAD `accoreconsole` 转换 `.dwg`（未安装时安全保留标准 DXF，不干扰既有 CAD 会话）。
-- **多模式出图与 STEP 无头 HLR 消隐**：支持用 `step-read-part`（基于可选 OpenCASCADE/OCP 依赖 `pip install -e ".[step]"`）跨平台无头解析 `.step`/`.stp` 三维特征（含自动将键槽对准主视朝向）并导出第一角精确 HLR 消隐分层 DXF 底图，打通 `.SLDPRT -> STEP -> HLR` 真实轮廓闭环（`sw-read-part --export-step` + `feature_alerts` 窄槽/复杂特征提醒）；亦支持用 `dxf-summary` 提取已有 CAD/DXF 底图几何摘要后通过 `draw_dxf_underlay(...)` 叠加国标标注（Windows 装有 SolidWorks 时亦可通过内置 `sw-read-part` / `scripts/sw_read_part.py` 无需 MCP 直读 `.SLDPRT`/`.SLDASM` 尺寸、B-Rep 圆柱与多视角预览图），或纯参数调用内置模板（阶梯轴、盲螺孔局部剖、平键/轮毂键槽 `GB/T 1095-2003`、砂轮越程槽放大图、直齿/斜齿/锥齿轮/蜗轮蜗杆/链轮/棘轮参数表、装配图明细栏与零件序号、`GB/T 1800.2-2020` 公差查表）；非 Windows 或未装 SolidWorks 时无缝降级至 STEP HLR 出图、DXF 叠标、参数化出图与跨平台审图。
+- **多模式出图与 STEP 无头 HLR / 3D 剖视**：支持用 `step-read-part`（基于可选 OpenCASCADE/OCP 依赖 `pip install -e ".[step]"`）跨平台无头解析 `.step`/`.stp` 三维特征（含自动将键槽对准主视朝向），通过 `project_shape_hlr` 导出第一角精确 HLR 消隐分层 DXF 底图，并支持 `project_section_hlr` 直接对 3D 实体执行平面剖切与截面环（`hatch_loops`）提取（打通 `.SLDPRT -> STEP -> HLR` 闭环）；亦支持用 `dxf-summary` 提取已有 CAD/DXF 几何摘要后通过 `draw_dxf_underlay(...)` 叠标（Windows 装有 SolidWorks 时亦可通过内置 `sw-read-part` 直读 `.SLDPRT`/`.SLDASM` 尺寸与预览图），或纯参数调用内置模板（阶梯轴、盲螺孔局部剖、平键/轮毂键槽 `GB/T 1095-2003`、砂轮越程槽放大图、齿轮/蜗轮蜗杆/链轮/棘轮参数表、装配图明细栏与零件序号、`GB/T 1800.2-2020` 公差查表）。
 - **出图内置审图闭环**：传入 `save(..., audit=True)` 可在导出图纸的同时自动运行国标自检并输出审图报告与批注图。
 - **扩展几何建模**：[scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) 仅依赖 `numpy`，按 `GB/T 12204-1990` 正交平面参考系执行车刀三维凸多面体半空间斜切，直接导出标准 **ISO 10303-21 STEP AP214**（`MANIFOLD_SOLID_BREP`）实体。
 
 ### 2. 跨平台国标工程图自动审查（`gb-audit`）
-- **矢量工程图离线审查**：无需商业 CAD，支持 SolidWorks / AutoCAD / CAXA / 中望 CAD / Creo / FreeCAD 导出的 **PDF / DXF**，覆盖 **63 项**现行 GB/T 规范校验（`GB/T 1800.2-2020` 极限偏差数值核对、40+ 条废止标准代号、`4-Φ10` → `4×Φ10`、光孔/螺纹公差混用、`HBW`、材料与工艺自洽、同轴线性封闭尺寸链 `CLOSED_DIM_CHAIN` 检测）、GD&T 逻辑闭环（形状公差禁带基准、`Φ` 前缀、未定义基准引用、公差层级协调、基准/剖视字母重名冲突、双向剖切标号配对 `SECTION_UNPAIRED_LABEL`）与几何图面碰撞（文字压线/重叠/倒置、左上 `30°` 禁区、60° 粗糙度方向与 `Ra`、剖面线倾角、图框越界、仿宋字体内嵌与缺字检查）。
+- **矢量工程图离线审查**：无需商业 CAD，支持 SolidWorks / AutoCAD / CAXA / 中望 CAD / Creo / FreeCAD 导出的 **PDF / DXF**，覆盖 **64 项**现行 GB/T 规范校验（`GB/T 1800.2-2020` 极限偏差数值核对、40+ 条废止标准代号、`4-Φ10` → `4×Φ10`、光孔/螺纹公差混用、`HBW`、材料与工艺自洽、同轴线性封闭尺寸链 `CLOSED_DIM_CHAIN` 检测）、GD&T 与剖视逻辑闭环（形状公差禁带基准、`Φ` 前缀、未定义基准引用、公差层级协调、基准/剖视字母重名冲突、双向剖切标号配对 `SECTION_UNPAIRED_LABEL`、剖面孤立悬空块检测 `SECTION_ISOLATED_HATCH_ISLAND`）与几何图面碰撞（文字压线/重叠/倒置、左上 `30°` 禁区、60° 粗糙度方向与 `Ra`、剖面线倾角、图框越界、仿宋字体内嵌与缺字检查）。
 - **照片 / 截图 / 扫描件 PDF 双轨审图**：传入 `.png`/`.jpg`/`.webp` 或无矢量文字的扫描件 PDF 时自动切换高清切片模式（含 90° 旋正竖排公差带条带）与离线画质预检，支持 `--check-texts` / `--check-keyway` 确定性查表、`--issues-json` / `--overlay-out` 绘制红橙蓝框错图，以及可选 `--vlm`（OpenAI 兼容多模态接口）直审。
 - **工程化输出**：支持 `--lang zh|en|both`、`--strict`（存在 `ERROR` 时返回非零退出码，用于 CI 卡口）、`--json` 结构化报告与 `--annotate-dir` 生成防重叠标注图。
 
@@ -180,10 +180,10 @@ python -X utf8 scripts/install_skill.py --check
 
 ---
 
-## 全部 63 项国标审图规则清单
+## 全部 64 项国标审图规则清单
 
 <details>
-<summary>点击展开查看 63 项内置规则码（支持 <code>--lang zh | en | both</code>）</summary>
+<summary>点击展开查看 64 项内置规则码（支持 <code>--lang zh | en | both</code>）</summary>
 
 | # | 规则码 (`code`) | 中文标签 (`zh`) | 英文标签 (`en`) |
 | :---: | :--- | :--- | :--- |
@@ -250,6 +250,7 @@ python -X utf8 scripts/install_skill.py --check
 | 61 | `GDT_LEADER_INVALID_SIDE` | 公差框指引线出边错误 | Invalid GD&T Leader Exit Side |
 | 62 | `ROUGHNESS_LINE_COLLISION` | 粗糙度符号压线碰撞 | Roughness Symbol Collision |
 | 63 | `CLOSED_DIM_CHAIN` | 存在封闭尺寸链 | Closed Dimension Chain |
+| 64 | `SECTION_ISOLATED_HATCH_ISLAND` | 剖面块悬空分离 | Isolated Section Hatch Island |
 
 </details>
 
