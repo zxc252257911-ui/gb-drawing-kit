@@ -32,7 +32,7 @@
 
 ### 1. 参数化国标工程图生成（出图引擎）
 - **同构多格式导出**：调用 `GBDrawingSheet.save(...)` 一次同步生成无限缩放的 **1:1 矢量 PDF**（Type42 字体内嵌）、**300DPI PNG** 与严格分层（`OUTLINE` / `CENTER` / `DIM` / `HATCH` / `TEXT` / `FRAME`）的 **AutoCAD R2010 DXF**；通过 `dxf-to-dwg` 可无头调用本机 `ODAFileConverter` 或 AutoCAD `accoreconsole` 转换 `.dwg`（未安装时安全保留标准 DXF，不干扰既有 CAD 会话）。
-- **双模式出图**：既支持用 `dxf-summary` 提取已有 CAD/DXF 底图几何摘要后通过 `draw_dxf_underlay(...)` 叠加国标标注，也支持纯参数调用内置模板（阶梯轴、盲螺孔局部剖、平键/轮毂键槽 `GB/T 1095-2003`、砂轮越程槽放大图、直齿/斜齿/锥齿轮/蜗轮蜗杆/链轮/棘轮参数表、装配图明细栏与零件序号、`GB/T 1800.2-2020` 公差查表）。
+- **双模式出图**：既支持用 `dxf-summary` 提取已有 CAD/DXF 底图几何摘要后通过 `draw_dxf_underlay(...)` 叠加国标标注（Windows 装有 SolidWorks 时亦可通过内置 `sw-read-part` / `scripts/sw_read_part.py` 无需 MCP 直读 `.SLDPRT`/`.SLDASM` 尺寸、B-Rep 圆柱与多视角预览图），也支持纯参数调用内置模板（阶梯轴、盲螺孔局部剖、平键/轮毂键槽 `GB/T 1095-2003`、砂轮越程槽放大图、直齿/斜齿/锥齿轮/蜗轮蜗杆/链轮/棘轮参数表、装配图明细栏与零件序号、`GB/T 1800.2-2020` 公差查表）；非 Windows 或未装 SolidWorks 时无缝降级至参数化出图、DXF 叠标与跨平台审图。
 - **出图内置审图闭环**：传入 `save(..., audit=True)` 可在导出图纸的同时自动运行国标自检并输出审图报告与批注图。
 - **扩展几何建模**：[scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) 仅依赖 `numpy`，按 `GB/T 12204-1990` 正交平面参考系执行车刀三维凸多面体半空间斜切，直接导出标准 **ISO 10303-21 STEP AP214**（`MANIFOLD_SOLID_BREP`）实体。
 
@@ -67,6 +67,8 @@ pip install -e .
 ```bash
 pip install -r requirements.txt
 ```
+
+> Windows 下执行上述任一安装命令会自动安装 `pywin32`（macOS/Linux 自动跳过），安装有 SolidWorks 的电脑即可无需任何 MCP 直接通过 `sw-read-part --check-env` 或 `scripts/sw_read_part.py` 只读提取 `.SLDPRT`/`.SLDASM` 尺寸；未安装 SolidWorks 或非 Windows 环境会自动降级至参数出图、DXF 叠标与跨平台审图。
 
 ### 方式一：生成国标工程图（Python API & 示例）
 

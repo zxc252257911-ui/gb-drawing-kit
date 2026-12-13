@@ -17,14 +17,15 @@ description: "GB/T 机械工程图 3.0 套件（参数化国标出图：矢量 P
 
 ---
 
-## 适用场景与四条止损红线
+## 适用场景与五条止损红线
 
 1. **核心能力**：面向机械工程图绘制、手工抄图参考、标准交付件导出与国标/版面自动审图，可一步生成矢量 **PDF**、**300DPI PNG** 及严格分层的真尺寸 **DXF/DWG**，并针对 PDF/DXF/拍照截图生成高清红/橙/蓝框中文错误批注图。
 2. **Python 环境与字体**：
-   - 运行 Python 时设置 `PYTHONUTF8=1`，依赖 `ezdxf`、`matplotlib`、`pymupdf`、`PIL`、`numpy`、`fontTools`。
+   - 运行 Python 时设置 `PYTHONUTF8=1`，依赖 `ezdxf`、`matplotlib`、`pymupdf`、`PIL`、`numpy`、`fontTools`；Windows 下执行 `pip install -e .` 或 `pip install -r requirements.txt` 时已自动安装 `pywin32`（用于直读 `.SLDPRT`/`.SLDASM`）。
    - 跨平台优先自动探测仿宋字体（支持通过环境变量 `GB_DRAWING_FONT` 显式指定字体路径；Linux/macOS 可搭配开源 `FandolFang` 或 Noto CJK），矢量 PDF 内嵌 Type42 字体。
-3. **四条止损红线**：
-   - **禁止交互式 COM/MCP 逐条标注**：不要通过外部 CAD 接口逐条创建尺寸、公差、粗糙度或剖面。
+3. **五条止损红线**：
+   - **禁止交互式 CAD/GUI 建图与逐条标注**：不要通过外部 CAD COM/MCP 接口逐条创建尺寸、公差、粗糙度或剖面；**严禁调用桌面 GUI 操控工具（如 `computer operator` / 模拟鼠标键盘点击）在 SolidWorks 等 CAD 界面中新建工程图、拖放视图或手动标注**。
+   - **`.SLDPRT`/`.SLDASM` 走现成只读提取，禁止手写 COM 探测**：有 `solidworks-automation` MCP 的宿主环境走其只读工具；**无 MCP 的桌面客户端（如豆包等）直接执行 `scripts/sw_read_part.py` 一次性读取尺寸、特征、包围盒、圆柱/孔面与多视角预览图**，严禁自己临时手写 `pywin32`/`gencache` 探测脚本，更不得因 COM 失败切去桌面 GUI 操作 SolidWorks。
    - **已有 `.dxf` 优先叠加渲染**：先提取几何摘要，再直接用 `GBDrawingSheet` 叠加标注并导出。
    - **审图脚本优先 + 视觉复核 ≤ 2 轮**：导出后优先执行 `scripts/gb_audit.py --strict`（或 `sheet.save(..., audit=True)`），再通过图像复核 PNG，避免无效微调循环。
    - **审图必出红橙蓝错误批注图**：凡任务含审图/查错/审查诉求，缺少 `<原图名>_审图批注.png` 视为任务未完成，禁止进入收尾回复；明确区分出图内部自检用的 `--annotate-dir "<临时目录>"` 与用户交付级的 `--overlay-out "<原图名>_审图批注.png"`。
@@ -45,6 +46,7 @@ description: "GB/T 机械工程图 3.0 套件（参数化国标出图：矢量 P
 | `dxf_summary.py` | DXF 视图聚类与几何摘要 | `summarize_dxf` |
 | `dxf_to_dwg.py` | 无头 DXF→DWG 转换桥接 | `discover_dwg_converters`, `convert_dxf_to_dwg` |
 | `gb_spatial_cutting.py` | 空间正交平面斜切三维建模 | `ToolAnglesSpec`, `build_oblique_cutter_body`, `verify_tool_angles`, `export_polyhedron_step` |
+| `sw_read_part.py` | SolidWorks `.SLDPRT`/`.SLDASM` 跨客户端只读提取（尺寸/特征/包围盒/B-Rep/预览图） | `read_solidworks_part`, `collect_part_summary`, `export_preview_views`, `export_step_readonly` |
 
 ---
 
@@ -79,19 +81,27 @@ description: "GB/T 机械工程图 3.0 套件（参数化国标出图：矢量 P
 
 ---
 
-## 出图标准流程（三种输入模式）
+## 出图标准流程（四种输入模式）
 
-1. **已有工程图或 `.dxf` 底图（推荐）**：
-   - 若输入为三维工程图源文件，先通过可用的外部 CAD 导出工具一次性无损导出 `.dxf`，随即脱离外部 CAD。
+1. **已有 `.SLDPRT` / `.SLDASM` 三维模型（最常见）**：
+   - 有 `solidworks-automation` MCP 时，按其只读接口读取尺寸、特征与几何摘要；
+   - **无 MCP 的桌面客户端（如豆包等）直接运行内置只读脚本**一次性提取尺寸、特征树、包围盒、B-Rep 圆柱/孔面及多视角预览图：
+     ```powershell
+     python -X utf8 scripts/sw_read_part.py "<输入.SLDPRT>" --json --preview-dir "<临时预览目录>" --out "<摘要.json>"
+     ```
+   - **严禁**自己手写 COM 探测脚本，**严禁**调用桌面 GUI（`computer operator`）打开 SolidWorks 新建工程图或手动点击标注；拿到 JSON 尺寸与预览图后立即脱离 SolidWorks，使用 `GBDrawingSheet` 直接离线出矢量 `.pdf` + `300DPI .png` + 分层真尺寸 `.dxf` 并通过 `--strict` 审图与视觉复核。
+   - **环境缺失与无 SW 优雅降级**：若 `sw_read_part.py` 返回 `MISSING_PYWIN32`，提示或协助执行 `pip install pywin32` 后重试；若返回 `UNSUPPORTED_OS` 或 `SW_NOT_INSTALLED_OR_UNAVAILABLE`，**立即停止重试、禁止切换 GUI 操作**，改向用户索取 `.DXF` 底图、尺寸参数或三视图截图走模式 2/3 出图。
+2. **已有工程图或 `.dxf` 底图（推荐）**：
+   - 若输入为三维工程图源文件（`.SLDDRW`），先通过可用的外部 CAD 导出工具一次性无损导出 `.dxf`，随即脱离外部 CAD。
    - 运行几何摘要提取关键视图包围盒与圆心/边界坐标：
      ```powershell
      python scripts/dxf_summary.py "<输入.dxf>" --json
      ```
    - 用 `GBDrawingSheet.draw_dxf_underlay(...)` 载入底图（非 1:1 视图使用 `with sheet.scaled_view(scale):`），叠加国标标注后调用 `sheet.save(..., dxf_path=..., dwg_path=..., audit=True)`。
-2. **纯参数 / 几何说明（无 3D 模型或 DXF）**：
+3. **纯参数 / 几何说明（无 3D 模型或 DXF）**：
    - 直接调用 `gb_templates` 与 `gb_tables` 中的参数化模板在真实毫米坐标下绘图并一步导出审图。
-3. **要求交付 `.SLDDRW` 或 `.DWG` 源文件**：
-   - `.SLDDRW` 仅在明确要求时按对应宿主工具链规范生成主视图与常规尺寸并导出 PDF 复核碰撞，不陷入复杂接口试错。
+4. **明确要求交付 `.SLDDRW` 或 `.DWG` 源文件**：
+   - `.SLDDRW` 仅在用户**明确点名**要求 `.SLDDRW` 源文件时才按对应宿主工具链规范生成主视图与常规尺寸并导出 PDF 复核碰撞，不陷入复杂接口试错；未明确要求源文件时一律走模式 1 离线出图。
    - `.DWG` 优先由 `GBDrawingSheet.save(..., dxf_path=..., dwg_path=...)` 导出同构分层国标 DXF 并经 `dxf_to_dwg` 无头转换。
 
 ---

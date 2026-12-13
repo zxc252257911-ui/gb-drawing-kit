@@ -32,7 +32,7 @@
 
 ### 1. Parametric GB/T Drawing Engine
 - **Single-Call Multi-Format Export**: `GBDrawingSheet.save(...)` exports infinitely scalable **1:1 vector PDF** (with embedded Type42 fonts), **300 DPI PNG**, and strictly layered **AutoCAD R2010 DXF** (`OUTLINE`, `CENTER`, `DIM`, `HATCH`, `TEXT`, `FRAME`). `dxf-to-dwg` discovers local `ODAFileConverter` or AutoCAD `accoreconsole` for headless `.dwg` conversion and falls back cleanly to standard DXF when absent.
-- **Dual Authoring Modes**: Supports overlaying GB/T annotations onto existing CAD/DXF geometry (`dxf-summary` + `draw_dxf_underlay(...)`), or generating drawings purely from parameters via built-in templates (stepped shafts, blind threaded hole sections, keyway sections per `GB/T 1095-2003`, undercut detail views, spur/helical/bevel/worm/sprocket/ratchet gear tables, assembly parts lists, and `GB/T 1800.2-2020` ISO tolerance lookup).
+- **Dual Authoring Modes**: Supports overlaying GB/T annotations onto existing CAD/DXF geometry (`dxf-summary` + `draw_dxf_underlay(...)`), read-only `.SLDPRT`/`.SLDASM` dimension/feature/preview extraction on Windows with SolidWorks (`sw-read-part` / `scripts/sw_read_part.py`, no MCP required), or generating drawings purely from parameters via built-in templates (stepped shafts, blind threaded hole sections, keyway sections per `GB/T 1095-2003`, undercut detail views, spur/helical/bevel/worm/sprocket/ratchet gear tables, assembly parts lists, and `GB/T 1800.2-2020` ISO tolerance lookup). On macOS/Linux or machines without SolidWorks, it degrades cleanly to parametric drafting, DXF overlay, and CAD-agnostic auditing.
 - **Built-In Self-Audit Loop**: Passing `save(..., audit=True)` automatically runs the GB/T rule suite on the generated sheet and exports a diagnostic report and visual overlay.
 - **Bonus Geometry Kernel**: [scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) uses only `numpy` to compute exact convex-polyhedron B-Rep cutter geometry via `GB/T 12204-1990` orthogonal reference planes and exports **ISO 10303-21 STEP AP214** (`MANIFOLD_SOLID_BREP`) files.
 
@@ -67,6 +67,8 @@ Or install runtime dependencies directly:
 ```bash
 pip install -r requirements.txt
 ```
+
+> On Windows, either install command automatically installs `pywin32` (skipped on macOS/Linux), enabling zero-MCP read-only `.SLDPRT`/`.SLDASM` extraction via `sw-read-part` / `scripts/sw_read_part.py` whenever SolidWorks is installed (`sw-read-part --check-env` verifies readiness). Without SolidWorks, workflows fall back cleanly to parametric drafting, DXF overlay, and drawing auditing.
 
 ### Option 1: Generate GB/T Engineering Drawings (Python API & Demo)
 

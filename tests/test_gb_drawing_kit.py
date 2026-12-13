@@ -667,6 +667,511 @@ class TestGBDrawingKit(unittest.TestCase):
             codes = {it["code"] for it in rep["issues"]}
             self.assertIn("ROUGHNESS_LINE_COLLISION", codes)
 
+    def test_sw_read_part_collect_summary_and_units(self) -> None:
+        import io
+        import math
+        import sw_read_part
+
+        class _PseudoCallableAttr:
+            def __init__(self, value):
+                self._value = value
+
+            def __call__(self):
+                raise RuntimeError("(-2147352573, 'Member not found.', None, None)")
+
+            def __repr__(self) -> str:
+                return repr(self._value)
+
+        class _MockSurface:
+            def __init__(self, *, is_cyl=False, cyl_params=None, is_cone=False, cone_params=None):
+                self._is_cyl = is_cyl
+                self._cyl_params = cyl_params
+                self._is_cone = is_cone
+                self._cone_params = cone_params
+
+            def IsCylinder(self):
+                return self._is_cyl
+
+            def CylinderParams(self):
+                return self._cyl_params
+
+            def IsCone(self):
+                return self._is_cone
+
+            def ConeParams(self):
+                return self._cone_params
+
+        class _MockFace:
+            def __init__(self, surface, box_m, area_m2, sense):
+                self._surface = surface
+                self._box = box_m
+                self._area = area_m2
+                self._sense = sense
+
+            def GetSurface(self):
+                return self._surface
+
+            def GetBox(self):
+                return self._box
+
+            def GetArea(self):
+                return self._area
+
+            def FaceInSurfaceSense(self):
+                return self._sense
+
+        class _MockBody:
+            def __init__(self, name, box_m, faces):
+                self.Name = name
+                self._box = box_m
+                self._faces = faces
+
+            def GetBodyBox(self):
+                return self._box
+
+            def GetExtremePoint(self, dx, dy, dz, _x, _y, _z):
+                px = self._box[3] if dx > 0 else self._box[0]
+                py = self._box[4] if dy > 0 else self._box[1]
+                pz = self._box[5] if dz > 0 else self._box[2]
+                return (True, px, py, pz)
+
+            def GetFaces(self):
+                return self._faces
+
+        class _MockDimension:
+            def __init__(self, full_name, sys_val, dim_type=0, tol_type=0, tol_vals=(0.0, 0.0)):
+                self.FullName = full_name
+                self.SystemValue = sys_val
+                self._type = dim_type
+                self._tol_type = tol_type
+                self._tol_vals = tol_vals
+
+            def GetType(self):
+                return self._type
+
+            def GetToleranceType(self):
+                return self._tol_type
+
+            def GetToleranceValues(self):
+                return self._tol_vals
+
+        class _MockDispDim:
+            def __init__(self, sel_name, dim, prefix="", suffix=""):
+                self._sel_name = sel_name
+                self._dim = dim
+                self._prefix = prefix
+                self._suffix = suffix
+
+            def GetNameForSelection(self):
+                return self._sel_name
+
+            def GetDimension2(self, _idx):
+                return self._dim
+
+            def GetText(self, which):
+                if which == 1:
+                    return self._prefix
+                if which == 2:
+                    return self._suffix
+                return ""
+
+        class _MockFeature:
+            def __init__(self, fid, name, ftype, disp_dims=None, sub_feats=None, suppressed=False):
+                self._fid = fid
+                self.Name = name
+                self._ftype = ftype
+                self._disp_dims = list(disp_dims or [])
+                self._sub_feats = list(sub_feats or [])
+                self._suppressed = suppressed
+                self._next = None
+                self._next_sub = None
+                for i in range(len(self._sub_feats) - 1):
+                    self._sub_feats[i]._next_sub = self._sub_feats[i + 1]
+
+            def GetID(self):
+                return self._fid
+
+            def GetTypeName2(self):
+                return self._ftype
+
+            def IsSuppressed2(self, _which, _cfg):
+                return (self._suppressed,)
+
+            def GetFirstSubFeature(self):
+                return self._sub_feats[0] if self._sub_feats else None
+
+            def GetNextSubFeature(self):
+                return self._next_sub
+
+            def GetNextFeature(self):
+                return self._next
+
+            def GetFirstDisplayDimension(self):
+                return self._disp_dims[0] if self._disp_dims else None
+
+            def GetNextDisplayDimension(self, current):
+                idx = self._disp_dims.index(current)
+                return self._disp_dims[idx + 1] if idx + 1 < len(self._disp_dims) else None
+
+        class _MockCustomPropMgr:
+            def __init__(self, data):
+                self._data = data
+
+            def GetNames(self):
+                return list(self._data.keys())
+
+            def Get(self, key):
+                return self._data.get(key, "")
+
+        class _MockMassProp:
+            Mass = 1.25
+            Volume = 0.00016
+            SurfaceArea = 0.025
+
+            def CenterOfMass(self):
+                return (0.01, 0.02, 0.03)
+
+        class _MockExt:
+            def __init__(self):
+                self._mgrs = {
+                    "": _MockCustomPropMgr({"PartNo": "GB-4-01"}),
+                    "Default": _MockCustomPropMgr({"MaterialNote": "45钢"}),
+                }
+
+            def CustomPropertyManager(self, cfg=""):
+                return self._mgrs.get(cfg)
+
+            def CreateMassProperty(self):
+                return _MockMassProp()
+
+        class _MockCfgMgr:
+            class ActiveConfiguration:
+                Name = "Default"
+
+        class _MockModel:
+            MaterialIdName = "45"
+            ConfigurationManager = _MockCfgMgr()
+            Extension = _MockExt()
+
+            def __init__(self, bodies, feats):
+                self._bodies = bodies
+                self._feats = feats
+                for i in range(len(self._feats) - 1):
+                    self._feats[i]._next = self._feats[i + 1]
+
+            def GetType(self):
+                return 1
+
+            def GetPathName(self):
+                return r"D:\mock\4.SLDPRT"
+
+            def GetTitle(self):
+                return "4.SLDPRT"
+
+            def GetConfigurationNames(self):
+                return ("Default",)
+
+            def GetBodies2(self, _body_type, _visible_only):
+                return self._bodies
+
+            def GetPartBox(self, _visible_only):
+                return (-0.01, -0.02, -0.03, 0.04, 0.03, 0.05)
+
+            def FirstFeature(self):
+                return self._feats[0] if self._feats else None
+
+        # 验证伪可调用属性容错
+        class _Host:
+            bad = _PseudoCallableAttr("fallback")
+            fn = lambda self, x: x + 1  # noqa: E731
+
+        h = _Host()
+        self.assertIsInstance(sw_read_part.get_com_member(h, "bad"), _PseudoCallableAttr)
+        self.assertEqual(sw_read_part.get_com_member(h, "fn", 2), 3)
+        self.assertEqual(sw_read_part.get_com_member(h, "missing", default="ok"), "ok")
+
+        faces = [
+            _MockFace(_MockSurface(is_cyl=True, cyl_params=(0, 0, 0, 0, 0, -1, 0.010)), [-0.01, -0.01, 0, 0.01, 0.01, 0.04], 0.002, False),
+            _MockFace(_MockSurface(is_cyl=True, cyl_params=(0, 0, 0, 0, 0, 1, 0.025)), [-0.025, -0.025, 0, 0.025, 0.025, 0.04], 0.005, True),
+            # 重复圆柱应去重
+            _MockFace(_MockSurface(is_cyl=True, cyl_params=(0, 0, 0, 0, 0, 1, 0.025)), [-0.025, -0.025, 0, 0.025, 0.025, 0.04], 0.005, True),
+            _MockFace(_MockSurface(is_cone=True, cone_params=(0, 0, 0.02, 0, 0, 1, math.radians(30.0))), [-0.02, -0.02, 0, 0.02, 0.02, 0.02], 0.001, True),
+        ]
+        body = _MockBody("Boss-Extrude1", [-0.025, -0.025, 0.0, 0.025, 0.025, 0.06], faces)
+
+        d_lin = _MockDispDim("D1@Sketch1", _MockDimension("D1@Sketch1", 0.050, dim_type=0, tol_type=2, tol_vals=(-0.00002, 0.00002)), prefix="Φ")
+        d_ang = _MockDispDim("D2@Sketch1", _MockDimension("D2@Sketch1", math.radians(45.0), dim_type=1))
+        d_ext = _MockDispDim("D1@Boss-Extrude1", _MockDimension("D1@Boss-Extrude1", 0.060, dim_type=0))
+
+        sketch_feat = _MockFeature(102, "Sketch1", "ProfileFeature", disp_dims=[d_lin, d_ang])
+        # 即使顶层又出现同一个 ID 的特征，也应去重不重复提取
+        sketch_dup = _MockFeature(102, "Sketch1", "ProfileFeature", disp_dims=[d_lin])
+        boss_feat = _MockFeature(101, "Boss-Extrude1", "Extrusion", disp_dims=[d_ext], sub_feats=[sketch_feat])
+        folder_feat = _MockFeature(1, "HistoryFolder", "HistoryFolder")
+
+        model = _MockModel([body], [folder_feat, boss_feat, sketch_dup])
+        mock_sw = types.SimpleNamespace(RevisionNumber="33.2.0")
+
+        summary = sw_read_part.collect_part_summary(model, sw=mock_sw)
+        self.assertEqual(summary["doc_type"], "part")
+        self.assertEqual(summary["sw_revision"], "33.2.0")
+        self.assertEqual(summary["custom_properties"]["PartNo"], "GB-4-01")
+        self.assertEqual(summary["custom_properties"]["MaterialNote"], "45钢")
+        self.assertEqual(summary["bounding_box_mm"]["method"], "exact")
+        self.assertEqual(summary["bounding_box_mm"]["size_mm"], [50.0, 50.0, 60.0])
+        self.assertAlmostEqual(summary["mass_properties"]["mass_g"], 1250.0)
+        self.assertAlmostEqual(summary["mass_properties"]["volume_mm3"], 160000.0)
+
+        # 圆柱面按直径降序且去重，轴向归一化为正
+        self.assertEqual(len(summary["cylinders"]), 2)
+        self.assertEqual(summary["cylinders"][0]["diameter_mm"], 50.0)
+        self.assertEqual(summary["cylinders"][1]["diameter_mm"], 20.0)
+        self.assertEqual(summary["cylinders"][1]["axis"], [0.0, 0.0, 1.0])
+        self.assertEqual(len(summary["cones"]), 1)
+        self.assertEqual(summary["cones"][0]["half_angle_deg"], 30.0)
+
+        # 特征树过滤掉系统文件夹并包含子草图，同时去重
+        feat_names = [f["name"] for f in summary["features"]]
+        self.assertEqual(feat_names, ["Boss-Extrude1", "Sketch1"])
+
+        dims = {d["name"]: d for d in summary["dimensions"]}
+        self.assertEqual(set(dims.keys()), {"D1@Boss-Extrude1", "D1@Sketch1", "D2@Sketch1"})
+        self.assertEqual(dims["D1@Sketch1"]["value"], 50.0)
+        self.assertEqual(dims["D1@Sketch1"]["unit"], "mm")
+        self.assertEqual(dims["D1@Sketch1"]["prefix"], "Φ")
+        self.assertEqual(dims["D1@Sketch1"]["tolerance"]["min"], -0.02)
+        self.assertEqual(dims["D1@Sketch1"]["tolerance"]["max"], 0.02)
+        self.assertEqual(dims["D2@Sketch1"]["value"], 45.0)
+        self.assertEqual(dims["D2@Sketch1"]["unit"], "deg")
+
+    def test_sw_read_part_open_fallback_and_lifecycle(self) -> None:
+        import io
+        import json
+        from PIL import Image
+        import sw_read_part
+
+        class _DummyVariant:
+            def __init__(self, _vt, value):
+                self.value = value
+
+        fake_pythoncom = types.SimpleNamespace(VT_BYREF=0x4000, VT_I4=3, VT_DISPATCH=9)
+
+        class _FakeModel:
+            def __init__(self):
+                self.views_called = []
+
+            def GetType(self):
+                return 1
+
+            def GetPathName(self):
+                return str(self.part_path)
+
+            def GetTitle(self):
+                return "mock_part.SLDPRT"
+
+            def GetConfigurationNames(self):
+                return ("Default",)
+
+            def GetBodies2(self, _t, _v):
+                return ()
+
+            def GetPartBox(self, _v):
+                return (0, 0, 0, 0.02, 0.01, 0.01)
+
+            def FirstFeature(self):
+                return None
+
+            def ShowNamedView2(self, name, vid):
+                self.views_called.append((name, vid))
+
+            def ViewZoomtofit2(self):
+                return True
+
+            def GraphicsRedraw2(self):
+                return True
+
+            def ClearSelection2(self, _all):
+                return True
+
+            def SaveBMP(self, out_path, w, h):
+                Image.new("RGB", (64, 48), (240, 240, 240)).save(out_path, format="BMP")
+                return True
+
+        fake_model = _FakeModel()
+
+        class _FakeDynSW:
+            def OpenDoc6(self, path, doc_type, options, cfg, err, warn):
+                # 确认 Silent(1) | ReadOnly(2) == 3
+                assert doc_type == 1
+                assert options == 3
+                return fake_model
+
+            def ActivateDoc3(self, *args):
+                return fake_model
+
+        class _FakeSW:
+            _oleobj_ = object()
+            RevisionNumber = "33.2.0"
+
+            def __init__(self, *, existing=None):
+                self._existing = existing
+                self.closed_titles = []
+
+            def GetOpenDocumentByName(self, _path):
+                return self._existing
+
+            def OpenDoc6(self, *args):
+                raise TypeError("makepy [out] long TypeError")
+
+            def CloseDoc(self, title):
+                self.closed_titles.append(title)
+
+        fake_win32 = types.SimpleNamespace(
+            dynamic=types.SimpleNamespace(DumbDispatch=lambda _ole, _pid: _FakeDynSW())
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            part_file = tmp_dir / "mock_part.SLDPRT"
+            part_file.write_bytes(b"mock")
+            fake_model.part_path = part_file
+
+            # 1) 未预先打开：OpenDoc6 TypeError 自动回退 DumbDispatch，导出预览转 PNG，且结束时 CloseDoc
+            sw1 = _FakeSW(existing=None)
+            with mock.patch.object(sw_read_part, "_import_com_dependencies", return_value=(fake_pythoncom, fake_win32, _DummyVariant)), \
+                 mock.patch.object(sw_read_part, "_connect_solidworks", return_value=sw1):
+                res1 = sw_read_part.read_solidworks_part(
+                    part_file,
+                    preview_dir=tmp_dir / "previews",
+                    views=("front", "isometric"),
+                    close_if_opened=True,
+                )
+            self.assertFalse(res1["was_already_open"])
+            self.assertEqual(sw1.closed_titles, ["mock_part.SLDPRT"])
+            self.assertEqual(len(res1["previews"]), 2)
+            for item in res1["previews"]:
+                self.assertTrue(item["path"].endswith(".png"))
+                self.assertTrue(Path(item["path"]).is_file())
+
+            # 2) 已在 SolidWorks 中打开：绝不调用 CloseDoc
+            sw2 = _FakeSW(existing=fake_model)
+            with mock.patch.object(sw_read_part, "_import_com_dependencies", return_value=(fake_pythoncom, fake_win32, _DummyVariant)), \
+                 mock.patch.object(sw_read_part, "_connect_solidworks", return_value=sw2):
+                res2 = sw_read_part.read_solidworks_part(part_file, close_if_opened=True)
+            self.assertTrue(res2["was_already_open"])
+            self.assertEqual(sw2.closed_titles, [])
+
+        # 3) CLI --json 纯 JSON 输出验证
+        fake_payload = {
+            "title": "4.SLDPRT",
+            "doc_type": "part",
+            "bounding_box_mm": {"size_mm": [50.0, 50.0, 60.0]},
+            "dimensions": [{"name": "D1@Sketch1", "value": 50.0, "unit": "mm", "feature": "Sketch1"}],
+            "summary_counts": {"dimensions": 1, "cylinders": 0},
+        }
+        buf = io.StringIO()
+        with mock.patch.object(sw_read_part, "read_solidworks_part", return_value=fake_payload), \
+             mock.patch("sys.stdout", buf):
+            rc = sw_read_part.main(["fake.SLDPRT", "--json"])
+        self.assertEqual(rc, 0)
+        parsed = json.loads(buf.getvalue())
+        self.assertEqual(parsed["title"], "4.SLDPRT")
+        self.assertEqual(parsed["dimensions"][0]["value"], 50.0)
+
+    def test_sw_read_part_env_diagnostics_and_structured_errors(self) -> None:
+        import builtins
+        import io
+        import json
+        import sw_read_part
+
+        # 1) --check-env --json（全模拟只读探测，不触发真实注册表/COM）
+        buf_env = io.StringIO()
+        with mock.patch.object(sw_read_part.os, "name", "nt"), \
+             mock.patch.object(sw_read_part, "_has_module", side_effect=lambda m: m in {"win32com", "pythoncom", "PIL"}), \
+             mock.patch.object(sw_read_part, "_is_sw_progid_registered", return_value=True), \
+             mock.patch("sys.stdout", buf_env):
+            rc_env = sw_read_part.main(["--check-env", "--json"])
+        self.assertEqual(rc_env, 0)
+        env_data = json.loads(buf_env.getvalue())
+        self.assertTrue(env_data["ok"])
+        self.assertTrue(env_data["is_windows"])
+        self.assertTrue(env_data["pywin32_installed"])
+        self.assertTrue(env_data["pillow_installed"])
+        self.assertTrue(env_data["solidworks_progid_registered"])
+        self.assertTrue(env_data["can_read_sldprt"])
+        self.assertEqual(env_data["fallback_options"], [])
+
+        # 2) 非 Windows 系统降级：UNSUPPORTED_OS
+        buf_os = io.StringIO()
+        err_os = io.StringIO()
+        with mock.patch.object(sw_read_part.os, "name", "posix"), \
+             mock.patch("sys.stdout", buf_os), \
+             mock.patch("sys.stderr", err_os):
+            rc_os = sw_read_part.main(["fake.SLDPRT", "--json"])
+        self.assertEqual(rc_os, 2)
+        os_data = json.loads(buf_os.getvalue())
+        self.assertFalse(os_data["ok"])
+        self.assertEqual(os_data["error_code"], "UNSUPPORTED_OS")
+        self.assertTrue(os_data["remediation"])
+        self.assertTrue(len(os_data["fallback_options"]) >= 1)
+
+        # 3) 缺少 pywin32 降级：MISSING_PYWIN32
+        real_import = builtins.__import__
+
+        def _fail_pywin32_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name in {"pythoncom", "win32com"} or name.startswith("win32com."):
+                raise ImportError(f"mock missing {name}")
+            return real_import(name, globals, locals, fromlist, level)
+
+        buf_pyw = io.StringIO()
+        err_pyw = io.StringIO()
+        with mock.patch.object(sw_read_part.os, "name", "nt"), \
+             mock.patch.object(builtins, "__import__", side_effect=_fail_pywin32_import), \
+             mock.patch("sys.stdout", buf_pyw), \
+             mock.patch("sys.stderr", err_pyw):
+            rc_pyw = sw_read_part.main(["fake.SLDPRT", "--json"])
+        self.assertEqual(rc_pyw, 2)
+        pyw_data = json.loads(buf_pyw.getvalue())
+        self.assertFalse(pyw_data["ok"])
+        self.assertEqual(pyw_data["error_code"], "MISSING_PYWIN32")
+        self.assertIn("pip install pywin32", pyw_data["remediation"])
+        self.assertTrue(len(pyw_data["fallback_options"]) >= 1)
+
+        # 4) 未安装 SolidWorks 降级：SW_NOT_INSTALLED_OR_UNAVAILABLE
+        fake_pythoncom = types.SimpleNamespace(
+            CoInitialize=lambda: None,
+            VT_BYREF=0x4000,
+            VT_I4=3,
+            VT_DISPATCH=9,
+        )
+
+        def _raise_no_active(_prog_id):
+            raise RuntimeError("Operation unavailable")
+
+        def _raise_invalid_class(_prog_id):
+            raise RuntimeError("(-2147221005, 'Invalid class string', None, None)")
+
+        fake_win32 = types.SimpleNamespace(
+            GetActiveObject=_raise_no_active,
+            dynamic=types.SimpleNamespace(
+                Dispatch=_raise_invalid_class,
+                DumbDispatch=lambda obj, _pid: obj,
+            ),
+        )
+        buf_sw = io.StringIO()
+        err_sw = io.StringIO()
+        with mock.patch.object(sw_read_part.os, "name", "nt"), \
+             mock.patch.object(sw_read_part, "_import_com_dependencies", return_value=(fake_pythoncom, fake_win32, object)), \
+             mock.patch("sys.stdout", buf_sw), \
+             mock.patch("sys.stderr", err_sw):
+            rc_sw = sw_read_part.main(["fake.SLDPRT", "--json"])
+        self.assertEqual(rc_sw, 2)
+        sw_data = json.loads(buf_sw.getvalue())
+        self.assertFalse(sw_data["ok"])
+        self.assertEqual(sw_data["error_code"], "SW_NOT_INSTALLED_OR_UNAVAILABLE")
+        self.assertTrue(sw_data["remediation"])
+        self.assertTrue(len(sw_data["fallback_options"]) >= 1)
+
 
 if __name__ == "__main__":
     unittest.main()

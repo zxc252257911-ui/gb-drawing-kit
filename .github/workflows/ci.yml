@@ -49,6 +49,8 @@ jobs:
           gb-audit --help
           dxf-summary --help
           dxf-to-dwg --help
+          sw-read-part --help
+          sw-read-part --check-env --json
           python examples/stepped_shaft_demo.py --out-dir demo_out
           python examples/audit_negative_demo.py --out-dir demo_out --lang all
           gb-audit examples/assets/stepped_shaft_demo.pdf --strict --lang en

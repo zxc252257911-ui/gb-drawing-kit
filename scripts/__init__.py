@@ -32,11 +32,18 @@ from .gb_spatial_cutting import (
 )
 from .gb_tables import build_gear_params
 from .gb_templates import lookup_iso_tol, lookup_keyway, lookup_spline
+from .sw_read_part import (
+    SolidWorksUnavailableError,
+    check_environment,
+    collect_part_summary,
+    read_solidworks_part,
+)
 
 __all__ = [
     "__version__",
     "AUDIT_RULE_I18N",
     "GBDrawingSheet",
+    "SolidWorksUnavailableError",
     "ToolAnglesSpec",
     "audit_dxf",
     "audit_extracted_annotations",
@@ -45,6 +52,8 @@ __all__ = [
     "audit_pdf",
     "build_gear_params",
     "build_oblique_cutter_body",
+    "check_environment",
+    "collect_part_summary",
     "convert_dxf_to_dwg",
     "discover_dwg_converters",
     "export_polyhedron_step",
@@ -53,6 +62,7 @@ __all__ = [
     "lookup_keyway",
     "lookup_spline",
     "prepare_image_audit_tiles",
+    "read_solidworks_part",
     "render_audit_overlay",
     "render_dxf_audit_overlay",
     "render_image_audit_overlay",

@@ -51,6 +51,7 @@ dependencies = [
     "Pillow>=10.0",
     "numpy>=1.24",
     "fonttools>=4.40",
+    "pywin32>=306; platform_system == \"Windows\"",
 ]
 
 [project.optional-dependencies]
@@ -68,6 +69,7 @@ Issues = "https://github.com/zxc252257911-ui/gb-drawing-kit/issues"
 gb-audit = "gb_drawing_kit.gb_audit:main"
 dxf-summary = "gb_drawing_kit.dxf_summary:main"
 dxf-to-dwg = "gb_drawing_kit.dxf_to_dwg:main"
+sw-read-part = "gb_drawing_kit.sw_read_part:main"
 
 [tool.setuptools]
 packages = ["gb_drawing_kit"]
