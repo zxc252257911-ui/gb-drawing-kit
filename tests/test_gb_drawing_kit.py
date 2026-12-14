@@ -1322,7 +1322,7 @@ class TestGBDrawingKit(unittest.TestCase):
         self.assertEqual(rc_empty, 2)
         self.assertEqual(json.loads(buf_no_doc.getvalue())["error_code"], "SW_NO_ACTIVE_DOCUMENT")
 
-        # 4) _open_document_readonly 通过 normcase 路径复用已打开文档，不调用 OpenDoc6
+        # 4) _open_document_readonly 通过路径归一化复用已打开文档，不调用 OpenDoc6（含 POSIX normcase 不转小写场景）
         with tempfile.TemporaryDirectory() as tmp:
             part_file = Path(tmp) / "17.SLDPRT"
             part_file.write_bytes(b"mock")
@@ -1337,6 +1337,17 @@ class TestGBDrawingKit(unittest.TestCase):
             )
             self.assertTrue(was_open)
             self.assertIs(model, doc_open)
+
+            with mock.patch.object(sw_read_part.os.path, "normcase", side_effect=lambda p: p):
+                model_posix, was_open_posix = sw_read_part._open_document_readonly(
+                    sw_reuse,
+                    part_file,
+                    pythoncom=fake_pythoncom,
+                    win32com_client=fake_win32_list,
+                    VARIANT=object,
+                )
+            self.assertTrue(was_open_posix)
+            self.assertIs(model_posix, doc_open)
 
     def test_install_skill_discovery_and_install(self) -> None:
         import io

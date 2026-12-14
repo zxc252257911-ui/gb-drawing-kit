@@ -376,7 +376,8 @@ def _connect_solidworks(
 
 
 def _norm_win_path(path: str | Path) -> str:
-    return os.path.normcase(os.path.abspath(str(path)))
+    # SolidWorks 文档路径按 Windows 大小写不敏感语义匹配；显式统一分隔符并转小写以兼容 POSIX 单测
+    return os.path.normcase(os.path.abspath(str(path))).replace("\\", "/").lower()
 
 
 def _find_open_document(sw: Any, abs_path: str, win32com_client: Any = None) -> Any:
