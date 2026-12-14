@@ -13,7 +13,7 @@
 
 </div>
 
-`gb-drawing-kit` is a mechanical engineering drawing toolkit for Chinese GB/T standards. It provides both a **parametric 1:1 vector PDF / layered DXF / DWG drawing engine** and a **CAD-agnostic automated auditor** (for vector PDF/DXF exports as well as photos, CAD screenshots, and scanned PDFs), packaged with a drop-in **AI Agent Skill** with zero commercial CAD license dependencies.
+`gb-drawing-kit` is a pure-Python GB/T mechanical engineering drawing toolkit combining parametric vector drafting, cross-platform automated auditing, and a built-in AI Agent Skill.
 
 ---
 
@@ -22,67 +22,42 @@
 | Parametric Vector Output (`ERROR = 0`) | Automated Audit Overlay (Red / Orange / Blue) |
 | :---: | :---: |
 | ![Worm Shaft GB/T Drawing Example](examples/assets/worm_drawing_preview.png) | ![Worm Shaft Annotated Audit Overlay](examples/assets/worm_audit_overlay_preview.png) |
-| Pure-Python single-call export to Type42 vector PDF, 300 DPI PNG, and layered AutoCAD R2010 DXF (parameter table, broken-out section, keyway section & 5:1 detail) | Detects inverted roughness labels, text-line collisions, redundant detail leaders, dimension syntax errors, and datum refinements (Red=ERROR / Orange=WARN / Blue=INFO) |
+| Single-call export to 1:1 vector PDF, 300 DPI PNG, and layered AutoCAD R2010 DXF (parameter table, broken-out section, keyway section & 5:1 detail) | Detects inverted roughness labels, text-line collisions, redundant detail leaders, dimension syntax errors, and datum suggestions (Red=ERROR / Orange=WARN / Blue=INFO) |
 
-> Need English or side-by-side labels? Pass `--lang en` (see [English overlay demo](examples/assets/audit_negative_overlay_en.png)) or `--lang both`.
+> Supports `--lang en` ([English overlay demo](examples/assets/audit_negative_overlay_en.png)) and `--lang both` bilingual labels.
 
 ---
 
 ## Features
 
-### 1. Parametric GB/T Drawing Engine
-- **Single-Call Multi-Format Export**: `GBDrawingSheet.save(...)` exports infinitely scalable **1:1 vector PDF** (with embedded Type42 fonts), **300 DPI PNG**, and strictly layered **AutoCAD R2010 DXF** (`OUTLINE`, `CENTER`, `DIM`, `HATCH`, `TEXT`, `FRAME`). `dxf-to-dwg` discovers local `ODAFileConverter` or AutoCAD `accoreconsole` for headless `.dwg` conversion and falls back cleanly to standard DXF when absent.
-- **Four Decoupled Input Modes & Orthogonal Outputs**: Routes strictly by input format: (1) On Windows with SolidWorks, `sw-read-part` extracts `.SLDPRT`/`.SLDASM` dimensions, B-Rep faces, and preview images for direct offline drafting (**zero OCP dependency by default**; optional `--export-step` HLR handoff when Python 3.10–3.12 OCP is available); (2) For `.step`/`.stp` inputs, `step-read-part` (optional `[step]` extra `cadquery-ocp`) extracts 3D B-Rep features, first-angle HLR DXF underlays (`project_shape_hlr`), and single-plane full-section HLR with `hatch_loops` (`project_section_hlr`); (3) For `.dxf` underlays, `dxf-summary` + `draw_dxf_underlay(...)` adds GB/T annotations; (4) Pure-parameter drafting uses built-in templates (stepped shafts, blind threaded holes, keyways per `GB/T 1095-2003`, undercut details, spur/bevel/worm-wheel/spline/fastener/spring templates, gear/worm/sprocket/ratchet tables, parts lists, and `GB/T 1800.2-2020` tolerances). Outputs default to vector `.pdf` + 300 DPI `.png` + layered `.dxf`, with optional headless `.dwg` conversion (`dxf-to-dwg`).
-- **Built-In Self-Audit Loop**: Passing `save(..., audit=True)` automatically runs the GB/T rule suite on the generated sheet and exports a diagnostic report and visual overlay.
-- **Bonus Geometry Kernel**: [scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) uses only `numpy` to compute exact convex-polyhedron B-Rep cutter geometry via `GB/T 12204-1990` orthogonal reference planes and exports **ISO 10303-21 STEP AP214** (`MANIFOLD_SOLID_BREP`) files.
+### 1. Parametric GB/T Drawing Generator
+- **Multi-Format Export**: `GBDrawingSheet.save(...)` exports 1:1 vector PDF (embedded Type42 fonts), 300 DPI PNG, and layered AutoCAD R2010 DXF (`OUTLINE`, `CENTER`, `DIM`, `HATCH`, `TEXT`, `FRAME`) in one call; `dxf-to-dwg` converts `.dwg` via local `ODAFileConverter` or AutoCAD `accoreconsole`.
+- **Four Input Modes**:
+  - **Parametric Templates**: Stepped shafts, blind threaded holes, keyways (`GB/T 1095-2003`), undercut details, gear/worm-wheel/spline/fastener/spring templates, parameter tables, parts lists, and `GB/T 1800.2-2020` tolerance lookups.
+  - **DXF Underlay**: `dxf-summary` + `draw_dxf_underlay(...)` overlays GB/T annotations onto existing DXF drawings.
+  - **Headless STEP Drafting**: `step-read-part` (optional `[step]` extra `cadquery-ocp`) extracts `.step`/`.stp` features and generates first-angle HLR projections and single-plane full sections (`project_section_hlr`).
+  - **SolidWorks Read-Only Bridge (Windows)**: `sw-read-part` reads `.SLDPRT`/`.SLDASM` dimensions, features, and preview images (including `--active` for the active window) for offline drafting.
+- **Self-Audit Loop**: `save(..., audit=True)` runs the GB/T rule suite on the generated drawing and outputs an audit report and overlay image.
+- **Geometry Extension**: [scripts/gb_spatial_cutting.py](scripts/gb_spatial_cutting.py) uses `numpy` to compute convex-polyhedron cutter geometry via `GB/T 12204-1990` orthogonal reference planes and exports ISO 10303-21 STEP AP214 solids.
 
-### 2. CAD-Agnostic GB/T Drawing Auditor (`gb-audit`)
-- **Vector PDF / DXF + Hybrid Raster Auditing**: Works offline on exports from **SolidWorks, UG (Siemens NX), Creo, CATIA, Inventor, AutoCAD, ZWCAD, GstarCAD, CAXA, or FreeCAD** across **64** total rules (offline vector checks + raster quality, deterministic table checks, and visual/VLM overlay rules): `GB/T 1800.2-2020` limit deviation arithmetic, 40+ superseded standard years, `4-Φ10` vs `4×Φ10`, plain-hole vs thread tolerances, `HBW` hardness, wrought-steel vs casting conflicts, collinear closed dimension chains (`CLOSED_DIM_CHAIN`), GD&T & sectioning consistency (no datums on form tolerances, `Φ` prefix rules, undefined datum refs, hierarchy, datum/section letter clashes, bidirectional section-label pairing `SECTION_UNPAIRED_LABEL`, isolated hatched island detection `SECTION_ISOLATED_HATCH_ISLAND`), and layout collisions (text overlap, text-line collision, upside-down text, `30°` forbidden zone, 60° roughness V-symbols, hatch angles, border overflows, and missing font glyphs).
-- **Dual-Track Photo, Screenshot & Scanned PDF Support**: Accepts `.png`/`.jpg`/`.webp` photos, screenshots, and image-only PDFs—running image quality pre-checks, generating 7 zoomed audit tiles (`--tiles-dir`, including a 90°-rotated strip for vertical tolerances), verifying specs deterministically via `--check-texts`/`--check-keyway`, rendering non-overlapping red/orange/blue boxes via `--issues-json`/`--overlay-out`, or running optional OpenAI-compatible `--vlm` inspection.
-- **CI & Bilingual Ready**: Supports `--lang zh|en|both`, `--strict` (non-zero exit on `ERROR`), `--json`, and `--annotate-dir`.
+### 2. Cross-Platform Drawing Auditor (`gb-audit`)
+- **64 GB/T Rules**: Covers `GB/T 1800.2-2020` limit deviation arithmetic, 40+ superseded standard years, hole/thread syntax, material/process consistency, closed dimension chains, GD&T and sectioning pairing/isolated hatch islands, plus text collisions/inversion, `30°` forbidden zones, roughness orientation, hatch angles, border overflows, and font embedding.
+- **Vector + Raster Dual-Track Input**: Audits vector PDF/DXF files directly, or processes photos, screenshots, and scanned PDFs into 7 zoomed tiles (including a 90°-rotated strip for vertical tolerances), runs deterministic `--check-texts`/`--check-keyway` checks, renders `--issues-json`/`--overlay-out` boxes, and supports optional OpenAI-compatible `--vlm` review.
+- **Engineering Outputs**: Supports `--lang zh|en|both`, `--strict` (non-zero exit on `ERROR`), `--json`, and `--annotate-dir`.
 
-### 3. AI Agent Skill & GB/T Ergonomics Ruleset
-- **Drop-In Skill Definition**: Includes [SKILL.md](SKILL.md) and [references/annotation_ergonomics.md](references/annotation_ergonomics.md) for **Claude Code, Cursor, Codex, and Antigravity**, injecting GB/T layout and annotation constraints into agent context while pairing with `dxf-summary` to prevent coordinate hallucination.
-- **No-Code Usage in 3 Steps**:
-  1. Clone this repository and install dependencies (`python -m pip install -e .` or `python -m pip install -r requirements.txt`);
-  2. Open this directory in any Skill-enabled AI coding assistant (or reference [SKILL.md](SKILL.md) in chat);
-  3. Drive drawing generation or auditing in plain language, for example:
-     - **Generate**: *"Use `gb-drawing-kit` to draw an A3 stepped shaft engineering drawing (45 steel, Φ25k6 journal and keyway), export PDF/PNG/layered DXF, and self-audit until `ERROR=0`."*
-     - **Audit**: *"Use `gb-audit` to check this engineering drawing (photo or PDF/DXF) against current GB/T standards and output an annotated error overlay image with a fix list."*
+### 3. AI Agent Skill
+- Includes [SKILL.md](SKILL.md) and [references/annotation_ergonomics.md](references/annotation_ergonomics.md) to give AI coding assistants GB/T layout rules and `dxf-summary` coordinate context for natural-language drafting and auditing.
 
 ---
 
-## Supported Software & Ecosystem Compatibility
+## Software & Platform Compatibility
 
-`gb-drawing-kit` is built on an **upstream neutral-exchange (STEP / DXF / PDF / image) + offline GB/T drafting & 64-rule auditing** architecture. It requires zero commercial CAD licenses or desktop GUI automation and interoperates cleanly with mainstream 3D and 2D CAD suites.
-
-### 3D CAD Compatibility (3D MCAD)
-
-| Software / Platform | Integration Level | Drafting & Auditing Workflow | Supported OS |
+| Category | Supported Software / Formats | Workflow & Notes | OS |
 | :--- | :--- | :--- | :--- |
-| **SolidWorks** | **Native Read-Only Bridge + Offline Drafting** | Built-in `sw-read-part` reads `.SLDPRT` / `.SLDASM` directly (including `--active` for the open window) and drafts offline via `GBDrawingSheet` **without OCP** (optional `--export-step` HLR only for complex helical/freeform parts when OCP is present); also compatible with `solidworks-automation` MCP | Windows (native) / Cross-platform (STEP) |
-| **UG / Siemens NX** | **Seamless Neutral Exchange** | Export `.step` / `.stp` (STEP214) → `step-read-part` headless HLR & single-plane full sectioning; export `PDF` / `DXF` from NX Drafting → `gb-audit` | Windows / macOS / Linux |
-| **PTC Creo (Pro/E), CATIA, Autodesk Inventor, Fusion, Solid Edge** | **Seamless Neutral Exchange** | Export `.step` / `.stp` (AP203 / AP214 / AP242) for headless drafting, or export `DXF` underlays / `PDF` drawings for overlay and audit | Windows / macOS / Linux |
-| **ZWCAD 3D (ZW3D), CAXA 3D, GstarCAD 3D** | **Seamless Neutral Exchange** | Export `.step` / `.stp`, `.dxf`, or `.pdf` for offline GB/T drafting and 64-rule auditing | Windows / macOS / Linux |
-| **FreeCAD, Onshape, Rhino, Build123d, CadQuery** | **Seamless Neutral Exchange** | Export `.step` / `.stp` or `.dxf` for headless HLR drafting and GB/T auditing | Windows / macOS / Linux |
-
-### 2D CAD, Headless DWG Converters & Cross-Platform Auditing
-
-| Category | Supported Software / Inputs | Capabilities |
-| :--- | :--- | :--- |
-| **2D CAD Authoring & DXF Underlay** | AutoCAD, ZWCAD, GstarCAD, CAXA Drafting, BricsCAD, DraftSight, LibreCAD, QCAD | Output strictly layered AutoCAD R2010 `.dxf` (and optional `.dwg`) ready for downstream editing; incoming `.dxf` files can also be annotated via `dxf-summary` + `draw_dxf_underlay` |
-| **Headless DWG Converters (Optional)** | ODA File Converter (free, cross-platform), AutoCAD Core Console (`accoreconsole`) | `dxf-to-dwg` auto-discovers converters for silent `.dwg` export and falls back cleanly to standard DXF when absent |
-| **Cross-Platform Auditing (`gb-audit`)** | Vector `PDF` / `DXF` from any CAD, scanned `PDF`, photos & CAD screenshots (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) | Zero commercial CAD dependencies; 64 GB/T rules, 7 zoomed inspection tiles (with 90°-rotated vertical tolerance strip), deterministic spec tables, and optional OpenAI-compatible `--vlm` |
-
-### AI Agent Clients & Runtime Platforms
-
-| Dimension | Supported Targets | Notes |
-| :--- | :--- | :--- |
-| **One-Click Skill Installer (`install_skill.py`)** | Antigravity, Claude Code, Codex, Cursor, Doubao Desktop (Windows) | Run `python -X utf8 scripts/install_skill.py --target auto --install-deps` and `--check` |
-| **Other AI Coding Assistants & Pure Python** | Windsurf, Trae, Cline, Roo Code, or any Python 3.10+ environment | Reference [SKILL.md](SKILL.md) directly, or invoke the CLI tools (`gb-audit`, `step-read-part`) and Python API |
-| **Operating Systems** | Windows / macOS / Linux | Identical core drafting and audit behavior cross-platform; Python 3.10–3.12 recommended for `[step]` (`cadquery-ocp`); native SolidWorks read-only bridge is Windows-only |
-
-> **Scope Boundary**: `gb-drawing-kit` does not mutate commercial CAD native drawing trees (such as `.SLDDRW` or native NX/Creo drawing sheets). Instead, it delivers clean 1:1 vector PDFs, 300 DPI PNGs, and layered DXF/DWG files alongside CAD-agnostic auditing. Contributions adding native read-only bridges for UG (NX) or Creo (modeled after [scripts/sw_read_part.py](scripts/sw_read_part.py)) are welcome via PR.
+| **SolidWorks** | `.SLDPRT` / `.SLDASM` (including active window) | `sw-read-part` extracts dimensions, features, and previews for offline drafting (optional `--export-step` HLR); compatible with `solidworks-automation` MCP | Windows (direct) / All (STEP) |
+| **Mainstream 3D CAD** | UG (Siemens NX), Creo (Pro/E), CATIA, Inventor, Fusion, Solid Edge, ZW3D, CAXA 3D, GstarCAD 3D, FreeCAD, Onshape, Rhino, Build123d, CadQuery | Export `.step`/`.stp` for `step-read-part` headless HLR/section drafting, or export `.dxf`/`.pdf` for overlay and audit | Windows / macOS / Linux |
+| **2D CAD & DWG** | AutoCAD, ZWCAD, GstarCAD, CAXA Drafting, BricsCAD, DraftSight, LibreCAD, QCAD | Outputs layered AutoCAD R2010 `.dxf` for downstream editing; `dxf-to-dwg` optionally converts `.dwg` via `ODAFileConverter` or `accoreconsole` | Windows / macOS / Linux |
+| **Automated Audit (`gb-audit`)** | Vector `PDF` / `DXF` from any CAD, scanned `PDF`, images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) | 64 rules, zoomed tile pre-checks, deterministic spec tables, and optional `--vlm` | Windows / macOS / Linux |
 
 ---
 
@@ -102,23 +77,23 @@ Or install runtime dependencies directly:
 python -m pip install -r requirements.txt
 ```
 
-To enable cross-platform headless STEP (`.step`/`.stp`) feature extraction and first-angle HLR DXF underlay export, install the optional `[step]` extra (`cadquery-ocp`) inside a Python 3.10–3.12 virtual environment:
+To enable headless STEP (`.step`/`.stp`) feature extraction and HLR projection, install the optional `[step]` extra (`cadquery-ocp`) in a Python 3.10–3.12 environment:
 
 ```bash
 python -m pip install -e ".[step]"
 ```
 
-> Always prefer `python -m pip` over bare `pip` so packages are installed into the exact Python interpreter used by your agent runtime. On Windows, the base install command automatically installs `pywin32` (skipped on macOS/Linux), enabling zero-MCP and zero-OCP `.SLDPRT`/`.SLDASM` extraction via `sw-read-part --check-env`, `sw-read-part --active`, or `scripts/sw_read_part.py <part.SLDPRT>` for direct offline drafting (optional `--export-step` + `step-read-part` only when complex helical/freeform features exist and a Python 3.10–3.12 OCP environment is already ready). Without SolidWorks, workflows fall back cleanly to STEP HLR drafting, DXF overlay, parametric drafting, and drawing auditing.
+> On Windows, base installation automatically installs `pywin32` to support `sw-read-part` for SolidWorks files.
 
-### Option 1: Generate GB/T Engineering Drawings (Python API & Demo)
+### Option 1: Generate GB/T Drawings (Python API & Demo)
 
-Run the bundled stepped-shaft demo (exports vector PDF, 300 DPI PNG, and layered DXF):
+Run the stepped-shaft demo (outputs vector PDF, 300 DPI PNG, and layered DXF):
 
 ```bash
 python examples/stepped_shaft_demo.py --out-dir examples/assets
 ```
 
-Minimal Python API example with automated self-audit:
+Minimal Python API example with self-audit:
 
 ```python
 from gb_drawing_kit import GBDrawingSheet, lookup_iso_tol
@@ -160,29 +135,29 @@ report = sheet.save(
 print(report["audit"]["summary"])
 ```
 
-### Option 2: Audit Existing Drawings (PDF / DXF / Photo CLI)
+### Option 2: Audit Existing Drawings (CLI)
 
 ```bash
-# Audit vector PDF/DXF with English labels and generate visual overlay PNG
+# Audit vector PDF/DXF and generate annotated overlay PNG
 gb-audit path/to/drawing.pdf --lang en --annotate-dir audit_out
 
-# Photo / CAD screenshot / scanned PDF: generate 7 zoomed audit tiles or run --vlm
+# Photo / screenshot / scanned PDF: generate zoomed tiles or run --vlm (requires GB_AUDIT_VLM_API_KEY or OPENAI_API_KEY)
 gb-audit path/to/photo.png --tiles-dir audit_tiles --lang en
 gb-audit path/to/photo.jpg --vlm --lang en
 
-# Deterministically verify extracted tolerances & keyways from a photo
+# Deterministically verify extracted tolerances & keyways (GB/T 1800.2 + GB/T 1095)
 gb-audit --check-texts "2-M6-7H ↓18" "Φ25g6(-0.007/-0.020)" --sections A—A B—B --datums A B --check-keyway "d=25,b=8,h=21.5,tol=0.2" --lang en
 
-# Strict CI gate + JSON output
-gb-audit path/to/drawing.pdf --lang en --strict --json
+# Bilingual output, strict CI gate, and JSON report
+gb-audit path/to/drawing.pdf --lang both --strict --json
 
-# Run bundled negative audit demo
+# Run negative audit demo
 python examples/audit_negative_demo.py --out-dir examples/assets --lang all
 ```
 
 ### Option 3: Use as an AI Agent Skill
 
-Run the bundled cross-client installer and health checker to copy the skill into the exact directory your AI client scans (and verify Python dependencies):
+Run the built-in installer and health checker to install the skill into detected AI clients:
 
 ```bash
 python -X utf8 scripts/install_skill.py --target auto --install-deps
@@ -191,24 +166,28 @@ python -X utf8 scripts/install_skill.py --check
 
 | AI Client | Actual Skill Directory | Notes |
 | :--- | :--- | :--- |
-| **Doubao Desktop (Windows)** | `%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\gb-drawing-kit` | **Do not** place under `~/Doubao/skills/`; new chats only auto-discover `.user_skills/` |
-| **Antigravity** | `~/.gemini/config/skills/gb-drawing-kit` | Global skills directory |
+| **Doubao Desktop (Windows)** | `%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\gb-drawing-kit` | Must be under `.user_skills/` (not `~/Doubao/skills/`); takes effect in new chats |
+| **Antigravity** | `~/.gemini/config/skills/gb-drawing-kit` | Global auto-discovery directory |
 | **Claude Code** | `~/.claude/skills/gb-drawing-kit` | Install via `--target claude` |
 | **Codex** | `~/.codex/skills/gb-drawing-kit` | Install via `--target codex` |
 | **Cursor** | `~/.cursor/skills/gb-drawing-kit` | Install via `--target cursor` or reference [SKILL.md](SKILL.md) |
 
+For Windsurf, Trae, Cline, or Roo Code, reference [SKILL.md](SKILL.md) directly. Example prompts:
+- **Generate**: *"Use `gb-drawing-kit` to draw an A3 stepped shaft engineering drawing (45 steel, Φ25k6 journal and keyway), export PDF/PNG/layered DXF, and self-audit until `ERROR=0`."*
+- **Audit**: *"Use `gb-audit` to check this engineering drawing (photo or PDF/DXF) against current GB/T standards and output an annotated error overlay image with a fix list."*
+
 ---
 
-## Cross-Platform Fonts & Optional Converters
+## Environment Variables
 
-| Env Variable | Purpose | Notes |
+| Variable | Purpose | Notes |
 | :--- | :--- | :--- |
-| `GB_DRAWING_FONT` | Override primary drawing font path | Auto-detects `simfang.ttf` on Windows, `Songti.ttc` on macOS, and `FandolFang` / `Noto Serif CJK` / `fc-match` on Linux |
-| `GB_STEP_PYTHON` | Point to a Python 3.10–3.12 executable with `cadquery-ocp` | Only needed for `.step`/`.stp` mode when the default Python is 3.13/3.14 or lacks OCP |
-| `GB_AUDIT_OVERLAY_FONT` | Override annotation overlay label font | Falls back across Windows/macOS/Linux system fonts or Pillow default |
-| `ODA_CONVERTER_PATH` | Path to `ODAFileConverter` | Optional for headless `.dwg` conversion |
-| `AUTOCAD_CORE_CONSOLE` | Path to `accoreconsole` | Optional for headless `.dwg` conversion |
-| `AUTOCAD_LOCALE` | Optional `/l` locale flag for AutoCAD | Omitted by default unless explicitly configured |
+| `GB_DRAWING_FONT` | Primary drawing font path | Auto-detects `simfang.ttf` (Windows), `Songti.ttc` (macOS), and `FandolFang` / `Noto Serif CJK` (Linux) |
+| `GB_STEP_PYTHON` | Python executable with `cadquery-ocp` | Used for `.step`/`.stp` headless HLR (Python 3.10–3.12 environment) |
+| `GB_AUDIT_OVERLAY_FONT` | Annotation overlay font path | Falls back to system fonts (`msyh.ttc` / `PingFang.ttc` / `DejaVuSans.ttf`, etc.) |
+| `ODA_CONVERTER_PATH` | `ODAFileConverter` path | Optional for `dxf-to-dwg` |
+| `AUTOCAD_CORE_CONSOLE` | `accoreconsole` path | Optional for `dxf-to-dwg` |
+| `AUTOCAD_LOCALE` | `accoreconsole` `/l` locale flag | Omitted unless explicitly set |
 
 ---
 
@@ -288,13 +267,29 @@ python -X utf8 scripts/install_skill.py --check
 
 ---
 
-## Testing & Compliance Notice
+## Repository Structure & Tests
 
-Run the regression suite:
+```text
+gb-drawing-kit/
+├── SKILL.md                          # AI Agent Skill entry point
+├── references/
+│   └── annotation_ergonomics.md      # GB/T annotation & layout guidelines
+├── scripts/                          # Core Python package (gb_drawing_kit) & CLI scripts
+├── examples/                         # Runnable demos and preview assets/
+├── tests/                            # Regression test suite
+├── pyproject.toml
+├── requirements.txt
+└── LICENSE
+```
+
+Run tests:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-- **Standards Notice**: This project implements geometric, typographic, and arithmetic validation rules based on public engineering-drawing conventions. It **does not distribute any official GB/T standard PDFs, commercial drawing atlases, or proprietary font binaries**.
-- Released under the [MIT License](LICENSE).
+---
+
+## License & Notice
+
+Released under the [MIT License](LICENSE). This repository contains code and documentation only, with no third-party proprietary fonts or official standard documents included.
